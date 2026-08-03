@@ -1,0 +1,10 @@
+{
+    "apiKey": "your_api_key_here",
+    "secretKey": "your_secret_key_here",
+    "restUrl": "https://open-api.bingx.com",
+    "wsPublicUrl": "wss://open-api-ws.bingx.com/market",
+    "wsPrivateUrl": "wss://open-api-ws.bingx.com/market",
+    "recvWindow": 5000,
+    "requestTimeout": 10,
+    "printInterval": 1
+}
