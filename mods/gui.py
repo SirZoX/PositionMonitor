@@ -87,13 +87,13 @@ class PositionMonitorWindow(QMainWindow):
         self.table.setHorizontalHeaderLabels([
             "Symbol",
             "Side",
+            "Inv",
             "Qty",
             "Entry",
             "Bid",
             "Ask",
             "PnL",
             "ROI",
-            "Lev",
             "TP",
             "SL",
             "Actions"
@@ -175,16 +175,19 @@ class PositionMonitorWindow(QMainWindow):
             tpDisplay = self.formatOrders(position.takeProfitOrders, position.entryPrice, position.side, position.leverage)
             slDisplay = self.formatOrders(position.stopLossOrders, position.entryPrice, position.side, position.leverage)
             symbolDisplay = position.symbol.replace("-USDT", "")
+            sideDisplay = f"{position.side} {int(position.leverage)}X"
+            investment = position.margin if position.margin > 0 else position.entryPrice * position.quantity
+            investment = round(investment, 2)
             items = [
                 (symbolDisplay, False),
-                (position.side, False),
+                (sideDisplay, False),
+                (f"{investment:.2f}", False),
                 (f"{position.quantity:.4f}", False),
                 (f"{position.entryPrice:.4f}", False),
                 (f"{position.bid:.4f}", False),
                 (f"{position.ask:.4f}", False),
                 (f"{pnl:.2f}", True),
                 (f"{roi:.2f}%", True),
-                (str(position.leverage), False),
                 (tpDisplay, False),
                 (slDisplay, False)
             ]
@@ -229,18 +232,14 @@ class PositionMonitorWindow(QMainWindow):
         availableForData = tableViewportWidth - actionsColWidth
         baseColWidth = availableForData // 11
         symbolWidth = int(baseColWidth * 0.75)
-        sideWidth = int(baseColWidth * 0.75)
-        levWidth = int(baseColWidth * 0.5)
-        spaceGained = (baseColWidth - symbolWidth) + (baseColWidth - sideWidth) + (baseColWidth - levWidth)
+        spaceGained = baseColWidth - symbolWidth
         tpslBonus = spaceGained // 2
         self.table.setColumnWidth(0, symbolWidth)
-        self.table.setColumnWidth(1, sideWidth)
-        for col in range(2, 8):
+        for col in range(1, 9):
             self.table.setColumnWidth(col, baseColWidth)
-        self.table.setColumnWidth(8, levWidth)
         self.table.setColumnWidth(9, baseColWidth + tpslBonus)
         self.table.setColumnWidth(10, baseColWidth + tpslBonus)
-        remainingWidth = tableViewportWidth - sum([symbolWidth, sideWidth] + [baseColWidth] * 6 + [levWidth, baseColWidth + tpslBonus, baseColWidth + tpslBonus])
+        remainingWidth = tableViewportWidth - sum([symbolWidth] + [baseColWidth] * 8 + [baseColWidth + tpslBonus, baseColWidth + tpslBonus])
         self.table.setColumnWidth(11, max(remainingWidth, 100))
         self.table.setRowHeight(0, 28)
 
