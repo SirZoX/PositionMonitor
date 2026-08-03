@@ -48,6 +48,7 @@ def main() -> None:
     alarms.loadAlarms()
     alarms.startWorker()
     account = Account()
+    account.onPositionRemoved = alarms.removePosition
     exchangeInfo = api.getExchangeInfo()
     contractSizes = buildContractSizes(exchangeInfo)
     positions = api.getPositions()

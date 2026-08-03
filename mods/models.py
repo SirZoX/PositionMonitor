@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from typing import Callable, Optional
 
 
 @dataclass
@@ -72,6 +73,7 @@ class Account:
     positions: dict = field(default_factory=dict)
     tickers: dict = field(default_factory=dict)
     balances: list = field(default_factory=list)
+    onPositionRemoved: Optional[Callable[[str], None]] = None
 
     def addPosition(self, position: Position) -> None:
         self.positions[position.positionKey()] = position
@@ -97,6 +99,9 @@ class Account:
 
             if existingKey not in newKeys:
                 del self.positions[existingKey]
+
+                if self.onPositionRemoved is not None:
+                    self.onPositionRemoved(existingKey)
 
         for position in positions:
             existing = self.positions.get(position.positionKey())

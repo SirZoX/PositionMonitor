@@ -10,7 +10,6 @@ ALARMS_FILE = "alarms.json"
 
 _alarms = {}
 _lastPrices = {}
-_firedAlarms = set()
 _lock = threading.Lock()
 
 def loadAlarms() -> None:
@@ -41,9 +40,15 @@ def setAlarms(positionKey: str, prices: list) -> None:
         elif positionKey in _alarms:
             del _alarms[positionKey]
     saveAlarms()
-    firedToRemove = [key for key in _firedAlarms if key.startswith(f"{positionKey}_")]
-    for key in firedToRemove:
-        _firedAlarms.discard(key)
+
+def removePosition(positionKey: str) -> None:
+    with _lock:
+        existed = positionKey in _alarms
+        if existed:
+            del _alarms[positionKey]
+    if existed:
+        saveAlarms()
+    _lastPrices.pop(positionKey, None)
 
 def startWorker() -> None:
     thread = threading.Thread(target=_workerLoop, daemon=True)
@@ -71,15 +76,16 @@ def checkAlarms(position, currentPrice: float) -> None:
     _lastPrices[positionKey] = currentPrice
     if lastPrice is None:
         return
-    for price in prices:
-        crossed = (lastPrice < price <= currentPrice) or (lastPrice > price >= currentPrice)
-        if not crossed:
-            continue
-        fireKey = f"{positionKey}_{price}"
-        if fireKey in _firedAlarms:
-            continue
-        _firedAlarms.add(fireKey)
+    triggeredPrices = [
+        price for price in prices
+        if (lastPrice < price <= currentPrice) or (lastPrice > price >= currentPrice)
+    ]
+    if not triggeredPrices:
+        return
+    for price in triggeredPrices:
         _notifyAlarm(position, price, currentPrice)
+    remainingPrices = [price for price in prices if price not in triggeredPrices]
+    setAlarms(positionKey, remainingPrices)
 
 def _notifyAlarm(position, alarmPrice: float, currentPrice: float) -> None:
     isPositive = _isPositive(position, alarmPrice)
