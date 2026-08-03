@@ -176,7 +176,7 @@ class PositionMonitorWindow(QMainWindow):
             slDisplay = self.formatOrders(position.stopLossOrders, position.entryPrice, position.side, position.leverage)
             symbolDisplay = position.symbol.replace("-USDT", "")
             sideDisplay = f"{position.side} {int(position.leverage)}X"
-            investment = position.margin if position.margin > 0 else position.entryPrice * position.quantity
+            investment = position.entryPrice * position.quantity / position.leverage
             investment = round(investment, 2)
             items = [
                 (symbolDisplay, False),
