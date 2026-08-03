@@ -1,7 +1,66 @@
-from PyQt6.QtWidgets import QMainWindow, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QLabel, QPushButton, QTextEdit
+from PyQt6.QtWidgets import QMainWindow, QTableWidget, QTableWidgetItem, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QPushButton, QTextEdit, QDialog, QLineEdit
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QColor, QFont
+from mods import alarms
 from mods import logger
+
+
+class AlarmDialog(QDialog):
+    def __init__(self, positionKey: str, symbol: str, side: str, parent=None):
+        super().__init__(parent)
+        self.positionKey = positionKey
+        self.lineEdits = []
+        self.setWindowTitle(f"Price Alarms - {symbol} {side}")
+        self.setFixedWidth(320)
+        self.setStyleSheet("""
+            QDialog { background-color: #252525; }
+            QLabel { color: #e0e0e0; }
+            QLineEdit { background-color: #1a1a1a; color: #e0e0e0; border: 1px solid #3a3a3a; padding: 4px; }
+        """)
+        self.mainLayout = QVBoxLayout()
+        self.rowsLayout = QVBoxLayout()
+        existingAlarms = alarms.getAlarms(positionKey)
+        if existingAlarms:
+            for price in existingAlarms:
+                self.addRow(str(price))
+        else:
+            self.addRow("")
+        self.mainLayout.addLayout(self.rowsLayout)
+        saveButton = QPushButton("save")
+        saveButton.setStyleSheet("background-color: #a3e635; color: #1a1a1a; font-weight: bold; border: none; padding: 6px 16px;")
+        saveButton.clicked.connect(self.onSave)
+        saveLayout = QHBoxLayout()
+        saveLayout.addStretch()
+        saveLayout.addWidget(saveButton)
+        self.mainLayout.addLayout(saveLayout)
+        self.setLayout(self.mainLayout)
+
+    def addRow(self, value: str) -> None:
+        rowLayout = QHBoxLayout()
+        lineEdit = QLineEdit(value)
+        lineEdit.setPlaceholderText("Price")
+        rowLayout.addWidget(lineEdit)
+        if len(self.lineEdits) == 0:
+            addButton = QPushButton("+")
+            addButton.setFixedWidth(30)
+            addButton.setStyleSheet("background-color: #3b82f6; color: white; font-weight: bold; border: none; padding: 4px;")
+            addButton.clicked.connect(lambda: self.addRow(""))
+            rowLayout.addWidget(addButton)
+        self.lineEdits.append(lineEdit)
+        self.rowsLayout.addLayout(rowLayout)
+
+    def onSave(self) -> None:
+        prices = []
+        for lineEdit in self.lineEdits:
+            text = lineEdit.text().strip()
+            if text:
+                try:
+                    prices.append(float(text))
+                except ValueError:
+                    continue
+        alarms.setAlarms(self.positionKey, prices)
+        logger.info(f"Alarms saved for {self.positionKey}: {prices}")
+        self.accept()
 
 
 class PositionMonitorWindow(QMainWindow):
@@ -105,6 +164,8 @@ class PositionMonitorWindow(QMainWindow):
             key=lambda position: (position.symbol, position.side)
         )
 
+        self.rowPositions = positions
+
         self.table.setRowCount(len(positions))
 
         for row, position in enumerate(positions):
@@ -147,13 +208,23 @@ class PositionMonitorWindow(QMainWindow):
 
                 self.table.setItem(row, col, item)
 
-            closeButton = QPushButton("close")
+            actionsWidget = QWidget()
+            actionsLayout = QHBoxLayout()
+            actionsLayout.setContentsMargins(2, 2, 2, 2)
+            actionsLayout.setSpacing(4)
+            closeButton = QPushButton("X")
             closeButton.setStyleSheet("background-color: #ff6b6b; color: white; font-weight: bold; border: none; padding: 4px;")
             closeButton.clicked.connect(lambda checked, r=row: self.onClosePosition(r))
-            self.table.setCellWidget(row, 11, closeButton)
+            alarmButton = QPushButton("\U0001F514")
+            alarmButton.setStyleSheet("background-color: #404040; color: white; border: none; padding: 4px;")
+            alarmButton.clicked.connect(lambda checked, r=row: self.onOpenAlarms(r))
+            actionsLayout.addWidget(closeButton)
+            actionsLayout.addWidget(alarmButton)
+            actionsWidget.setLayout(actionsLayout)
+            self.table.setCellWidget(row, 11, actionsWidget)
 
         tableViewportWidth = self.table.viewport().width()
-        actionsColWidth = 100
+        actionsColWidth = 120
         availableForData = tableViewportWidth - actionsColWidth
         baseColWidth = availableForData // 11
         symbolWidth = int(baseColWidth * 0.75)
@@ -193,8 +264,13 @@ class PositionMonitorWindow(QMainWindow):
         return " | ".join(formatted)
 
     def onClosePosition(self, row: int) -> None:
-        position = list(self.account.positions.values())[row]
+        position = self.rowPositions[row]
         logger.info(f"Close position: {position.symbol} {position.side}")
+
+    def onOpenAlarms(self, row: int) -> None:
+        position = self.rowPositions[row]
+        dialog = AlarmDialog(position.positionKey(), position.symbol, position.side, self)
+        dialog.exec()
 
     def addLog(self, message: str) -> None:
         self.logText.append(message)

@@ -6,5 +6,8 @@
     "wsPrivateUrl": "wss://open-api-ws.bingx.com/market",
     "recvWindow": 5000,
     "requestTimeout": 10,
-    "printInterval": 1
+    "printInterval": 1,
+
+    "telegramToken": "your_telegram_bot_token_here",
+    "telegramChatId": "your_telegram_chat_id_here"
 }

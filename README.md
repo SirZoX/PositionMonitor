@@ -11,6 +11,7 @@ A real-time position monitoring application for BingX futures trading. Displays 
 - **Dark Theme UI**: Modern PyQt6 interface with clean, readable dark theme
 - **Automatic Refresh**: Positions and orders refresh every 2-3 seconds
 - **WebSocket Support**: Real-time data via BingX public and private WebSockets
+- **Price Alarms**: Set custom price alarms per position, checked in real-time against live prices, with Telegram notifications
 
 ## Requirements
 
@@ -47,7 +48,9 @@ Edit `config.json` and add your BingX API credentials:
     "wsPrivateUrl": "wss://open-api-ws.bingx.com/market",
     "recvWindow": 5000,
     "requestTimeout": 10,
-    "printInterval": 1
+    "printInterval": 1,
+    "telegramToken": "your_telegram_bot_token_here",
+    "telegramChatId": "your_telegram_chat_id_here"
 }
 ```
 
@@ -78,6 +81,8 @@ The executable will be available in the `dist/` folder.
   - `websocket.py` - WebSocket handlers for real-time data
   - `logger.py` - Logging system
   - `auth.py` - Authentication utilities
+  - `alarms.py` - Price alarm management (persisted to `alarms.json`, background refresh worker)
+  - `telegram.py` - Telegram notifications via Bot API
 
 ## Configuration
 
@@ -88,6 +93,11 @@ The `config.json` file contains:
 - **recvWindow**: Request time window in milliseconds
 - **requestTimeout**: Request timeout in seconds
 - **printInterval**: Logging interval
+- **telegramToken/telegramChatId**: Telegram bot credentials for price alarm notifications (optional; leave empty to disable)
+
+## Price Alarms
+
+Click the bell icon in the Actions column of any position to set price alarms. Alarms are stored locally in `alarms.json` (git-ignored, per-position), reloaded automatically every 10 seconds by a background worker, and checked against live WebSocket prices. When a price is crossed, the alarm is flagged as **POSITIVE** or **NEGATIVE** based on position side and entry price, logged to the UI, and sent via Telegram if configured.
 
 ## Security
 

@@ -1,4 +1,5 @@
 config.json
+alarms.json
 __pycache__/
 *.pyc
 *.pyo

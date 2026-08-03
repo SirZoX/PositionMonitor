@@ -4,8 +4,10 @@ import time
 
 from PyQt6.QtWidgets import QApplication
 
+from mods import alarms
 from mods import api
 from mods import logger
+from mods import telegram
 from mods.gui import PositionMonitorWindow
 from mods.models import Account
 from mods.websocket import PrivateWebSocket
@@ -42,6 +44,9 @@ def applyContractSizes(positions: list, contractSizes: dict) -> None:
 def main() -> None:
     config = loadConfig()
     api.initApi(config)
+    telegram.initTelegram(config)
+    alarms.loadAlarms()
+    alarms.startWorker()
     account = Account()
     exchangeInfo = api.getExchangeInfo()
     contractSizes = buildContractSizes(exchangeInfo)
@@ -51,9 +56,16 @@ def main() -> None:
     orders = api.getOrders()
     account.setOrders(orders)
     account.balances = api.getBalance()
+    def onTicker(symbol: str, bid: float, ask: float, timestamp: int) -> None:
+        account.updateTicker(symbol, bid, ask, timestamp)
+        midPrice = (bid + ask) / 2
+        for position in account.positions.values():
+            if position.symbol == symbol:
+                alarms.checkAlarms(position, midPrice)
+
     publicWebsocket = PublicWebSocket(
         config,
-        onTicker=account.updateTicker
+        onTicker=onTicker
     )
 
     def refreshPositions() -> None:

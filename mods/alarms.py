@@ -1,0 +1,90 @@
+import json
+import os
+import threading
+import time
+
+from mods import logger
+from mods import telegram
+
+ALARMS_FILE = "alarms.json"
+
+_alarms = {}
+_lastPrices = {}
+_firedAlarms = set()
+_lock = threading.Lock()
+
+def loadAlarms() -> None:
+    global _alarms
+    if not os.path.exists(ALARMS_FILE):
+        with _lock:
+            _alarms = {}
+        return
+    with open(ALARMS_FILE, "r", encoding="utf-8") as file:
+        data = json.load(file)
+    with _lock:
+        _alarms = data
+
+def saveAlarms() -> None:
+    with _lock:
+        data = dict(_alarms)
+    with open(ALARMS_FILE, "w", encoding="utf-8") as file:
+        json.dump(data, file, indent=2)
+
+def getAlarms(positionKey: str) -> list:
+    with _lock:
+        return list(_alarms.get(positionKey, []))
+
+def setAlarms(positionKey: str, prices: list) -> None:
+    with _lock:
+        if prices:
+            _alarms[positionKey] = prices
+        elif positionKey in _alarms:
+            del _alarms[positionKey]
+    saveAlarms()
+    firedToRemove = [key for key in _firedAlarms if key.startswith(f"{positionKey}_")]
+    for key in firedToRemove:
+        _firedAlarms.discard(key)
+
+def startWorker() -> None:
+    thread = threading.Thread(target=_workerLoop, daemon=True)
+    thread.start()
+
+def _workerLoop() -> None:
+    while True:
+        time.sleep(10)
+        try:
+            loadAlarms()
+        except Exception as exception:
+            logger.error(f"Unable to reload alarms: {exception}")
+
+def _isPositive(position, alarmPrice: float) -> bool:
+    if position.side == "LONG":
+        return alarmPrice >= position.entryPrice
+    return alarmPrice <= position.entryPrice
+
+def checkAlarms(position, currentPrice: float) -> None:
+    positionKey = position.positionKey()
+    prices = getAlarms(positionKey)
+    if not prices:
+        return
+    lastPrice = _lastPrices.get(positionKey)
+    _lastPrices[positionKey] = currentPrice
+    if lastPrice is None:
+        return
+    for price in prices:
+        crossed = (lastPrice < price <= currentPrice) or (lastPrice > price >= currentPrice)
+        if not crossed:
+            continue
+        fireKey = f"{positionKey}_{price}"
+        if fireKey in _firedAlarms:
+            continue
+        _firedAlarms.add(fireKey)
+        _notifyAlarm(position, price, currentPrice)
+
+def _notifyAlarm(position, alarmPrice: float, currentPrice: float) -> None:
+    isPositive = _isPositive(position, alarmPrice)
+    tag = "POSITIVE" if isPositive else "NEGATIVE"
+    icon = "\U0001F7E2" if isPositive else "\U0001F534"
+    message = f"{icon} Alarm {tag}: {position.symbol} {position.side} reached {alarmPrice:.4f} (current: {currentPrice:.4f})"
+    logger.info(message)
+    telegram.sendMessage(message)
