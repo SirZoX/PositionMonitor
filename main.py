@@ -1,5 +1,6 @@
 import json
 import sys
+import threading
 import time
 
 from PyQt6.QtWidgets import QApplication
@@ -41,33 +42,45 @@ def applyContractSizes(positions: list, contractSizes: dict) -> None:
         position.contractSize = contractSizes.get(position.symbol, 1.0)
 
 
-def main() -> None:
-    config = loadConfig()
-    api.initApi(config)
-    telegram.initTelegram(config)
-    alarms.loadAlarms()
-    alarms.startWorker()
-    account = Account()
-    account.onPositionRemoved = alarms.removePosition
-    exchangeInfo = api.getExchangeInfo()
-    contractSizes = buildContractSizes(exchangeInfo)
-    positions = api.getPositions()
-    applyContractSizes(positions, contractSizes)
-    account.setPositions(positions)
-    orders = api.getOrders()
-    account.setOrders(orders)
-    account.balances = api.getBalance()
+def runBackend(account: Account, window: PositionMonitorWindow) -> None:
+    try:
+        config = loadConfig()
+    except FileNotFoundError:
+        logger.error("config.json not found")
+        window.showError("config.json not found.\n\nCopy config.example.json to config.json and fill in your API keys.")
+        return
+    except Exception as exception:
+        logger.error(f"Invalid config.json: {exception}")
+        window.showError(f"Invalid config.json:\n\n{exception}")
+        return
+
+    try:
+        api.initApi(config)
+        telegram.initTelegram(config)
+        alarms.loadAlarms()
+        alarms.startWorker()
+        logger.info("Connecting to BingX...")
+        exchangeInfo = api.getExchangeInfo()
+        contractSizes = buildContractSizes(exchangeInfo)
+        positions = api.getPositions()
+        applyContractSizes(positions, contractSizes)
+        account.setPositions(positions)
+        account.setOrders(api.getOrders())
+        account.balances = api.getBalance()
+        listenKey = api.createListenKey()
+    except Exception as exception:
+        logger.error(f"Startup failed: {exception}")
+        window.showError(f"Unable to connect to BingX:\n\n{exception}\n\nCheck apiKey / secretKey in config.json and your network connection.")
+        return
+
     def onTicker(symbol: str, bid: float, ask: float, timestamp: int) -> None:
         account.updateTicker(symbol, bid, ask, timestamp)
         midPrice = (bid + ask) / 2
-        for position in account.positions.values():
+        for position in list(account.positions.values()):
             if position.symbol == symbol:
                 alarms.checkAlarms(position, midPrice)
 
-    publicWebsocket = PublicWebSocket(
-        config,
-        onTicker=onTicker
-    )
+    publicWebsocket = PublicWebSocket(config, onTicker=onTicker)
 
     def refreshPositions() -> None:
         try:
@@ -80,61 +93,53 @@ def main() -> None:
 
     def refreshOrders() -> None:
         try:
-            freshOrders = api.getOrders()
-            account.setOrders(freshOrders)
+            account.setOrders(api.getOrders())
         except Exception as exception:
-            logger.info(f"Unable to refresh orders: {exception}")
+            logger.error(f"Unable to refresh orders: {exception}")
 
-    listenKey = api.createListenKey()
-
-    privateWebsocket = PrivateWebSocket(
-        config,
-        listenKey,
-        onAccountUpdate=refreshPositions,
-        onOrderUpdate=refreshOrders
-    )
-
+    privateWebsocket = PrivateWebSocket(config, listenKey, onAccountUpdate=refreshPositions, onOrderUpdate=refreshOrders)
     privateWebsocket.start()
     publicWebsocket.start()
-    publicWebsocket.waitForConnection()
+
+    try:
+        publicWebsocket.waitForConnection()
+    except Exception as exception:
+        logger.error(f"{exception}")
+        window.showError(f"Unable to connect to BingX websocket:\n\n{exception}\n\nPrices will not update until the connection is established.")
+
     publicWebsocket.updateSubscriptions(account.getSymbols())
+    logger.info("Startup completed.")
+
+    lastListenKeyRenew = time.time()
+    lastPositionRefresh = time.time()
+    lastOrdersRefresh = time.time()
+    while True:
+        now = time.time()
+        if now - lastListenKeyRenew >= LISTEN_KEY_RENEW_SECONDS:
+            try:
+                api.keepAliveListenKey(listenKey)
+            except Exception as exception:
+                logger.error(f"Unable to renew ListenKey: {exception}")
+            lastListenKeyRenew = now
+        if now - lastPositionRefresh >= 2.0:
+            refreshPositions()
+            lastPositionRefresh = now
+        if now - lastOrdersRefresh >= 3.0:
+            refreshOrders()
+            lastOrdersRefresh = now
+        time.sleep(0.5)
+
+
+def main() -> None:
     app = QApplication(sys.argv)
+    account = Account()
+    account.onPositionRemoved = alarms.removePosition
     window = PositionMonitorWindow(account)
     window.show()
-
-    def refreshLoop() -> None:
-        lastListenKeyRenew = time.time()
-        lastPositionRefresh = time.time()
-        lastOrdersRefresh = time.time()
-        while True:
-            now = time.time()
-            if now - lastListenKeyRenew >= LISTEN_KEY_RENEW_SECONDS:
-                try:
-                    api.keepAliveListenKey(listenKey)
-                except Exception as exception:
-                    logger.error(f"Unable to renew ListenKey: {exception}")
-                lastListenKeyRenew = now
-            if now - lastPositionRefresh >= 2.0:
-                try:
-                    freshPositions = api.getPositions()
-                    applyContractSizes(freshPositions, contractSizes)
-                    account.setPositions(freshPositions)
-                except Exception as exception:
-                    logger.error(f"Unable to refresh positions: {exception}")
-                lastPositionRefresh = now
-            if now - lastOrdersRefresh >= 3.0:
-                try:
-                    freshOrders = api.getOrders()
-                    account.setOrders(freshOrders)
-                except Exception as exception:
-                    logger.error(f"Unable to refresh orders: {exception}")
-                lastOrdersRefresh = now
-            time.sleep(0.5)
-
-    import threading
-    refreshThread = threading.Thread(target=refreshLoop, daemon=True)
-    refreshThread.start()
+    backendThread = threading.Thread(target=runBackend, args=(account, window), daemon=True)
+    backendThread.start()
     sys.exit(app.exec())
+
 
 if __name__ == "__main__":
     main()

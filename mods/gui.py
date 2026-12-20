@@ -1,5 +1,5 @@
-from PyQt6.QtWidgets import QMainWindow, QTableWidget, QTableWidgetItem, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QPushButton, QTextEdit, QDialog, QLineEdit
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtWidgets import QMainWindow, QTableWidget, QTableWidgetItem, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QPushButton, QTextEdit, QDialog, QLineEdit, QMessageBox
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from mods import alarms
 from mods import logger
@@ -66,6 +66,9 @@ class AlarmDialog(QDialog):
 
 class PositionMonitorWindow(QMainWindow):
     WINDOW_WIDTH = 1400
+    logSignal = pyqtSignal(str)
+    errorSignal = pyqtSignal(str)
+
     def __init__(self, account):
         super().__init__()
         self.account = account
@@ -107,7 +110,9 @@ class PositionMonitorWindow(QMainWindow):
         self.logText.setStyleSheet("background-color: #1a1a1a; color: #e0e0e0; font-family: Courier; font-size: 9pt; border: none;")
         layout.addWidget(self.logText, 4)
         centralWidget.setLayout(layout)
-        logger.setLogCallback(self.addLog)
+        self.logSignal.connect(self.addLog)
+        self.errorSignal.connect(self.onError)
+        logger.setLogCallback(self.logSignal.emit)
         self.timer = QTimer()
         self.timer.timeout.connect(self.updateTable)
         self.timer.start(1000)
@@ -271,6 +276,12 @@ class PositionMonitorWindow(QMainWindow):
         position = self.rowPositions[row]
         dialog = AlarmDialog(position.positionKey(), position.symbol, position.side, self)
         dialog.exec()
+
+    def showError(self, message: str) -> None:
+        self.errorSignal.emit(message)
+
+    def onError(self, message: str) -> None:
+        QMessageBox.critical(self, "PosMon - Error", message)
 
     def addLog(self, message: str) -> None:
         self.logText.append(message)
