@@ -1,6 +1,7 @@
 import requests
 
 from mods.auth import BingXAuth
+from mods.models import ClosedPosition
 from mods.models import Order
 from mods.models import Position
 
@@ -92,6 +93,45 @@ def getOrders() -> list:
         orders.append(order)
 
     return orders
+
+
+def getRealizedPnl(startTime: int, endTime: int) -> list:
+    payload = sendRequest("GET", "/openApi/swap/v2/user/income", {
+        "incomeType": "REALIZED_PNL",
+        "startTime": startTime,
+        "endTime": endTime,
+        "limit": 1000
+    })
+    return payload.get("data") or []
+
+
+def getClosedPosition(symbol: str, startTs: int, endTs: int, pageIndex: int):
+    # BingX drops the newest (total % pageSize) entries on paged queries: pageSize=1 is the only exact paging
+    payload = sendRequest("GET", "/openApi/swap/v1/trade/positionHistory", {
+        "symbol": symbol,
+        "startTs": startTs,
+        "endTs": endTs,
+        "pageIndex": pageIndex,
+        "pageSize": 1
+    })
+    items = (payload.get("data") or {}).get("positionHistory") or []
+
+    if not items:
+        return None
+
+    item = items[0]
+    closedPosition = ClosedPosition()
+    closedPosition.positionId = str(item.get("positionId", ""))
+    closedPosition.symbol = item.get("symbol", "")
+    closedPosition.side = item.get("positionSide", "").upper()
+    closedPosition.leverage = int(float(item.get("leverage", 1)))
+    closedPosition.entryPrice = float(item.get("avgPrice", 0))
+    closedPosition.quantity = abs(float(item.get("positionAmt", 0)))
+    closedPosition.netProfit = float(item.get("netProfit", 0))
+    closedPosition.openTime = int(item.get("openTime", 0))
+    closedPosition.closeTime = int(item.get("updateTime", 0))
+
+    return closedPosition
 
 
 def getBalance() -> list:

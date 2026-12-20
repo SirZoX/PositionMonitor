@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import QApplication
 
 from mods import alarms
 from mods import api
+from mods import history
 from mods import logger
 from mods import telegram
 from mods.gui import PositionMonitorWindow
@@ -40,6 +41,11 @@ def buildContractSizes(exchangeInfo: dict) -> dict:
 def applyContractSizes(positions: list, contractSizes: dict) -> None:
     for position in positions:
         position.contractSize = contractSizes.get(position.symbol, 1.0)
+
+
+def onPositionRemoved(account: Account, position) -> None:
+    alarms.removePosition(position.positionKey())
+    history.onPositionClosed(account, position)
 
 
 def runBackend(account: Account, window: PositionMonitorWindow) -> None:
@@ -108,6 +114,12 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
         window.showError(f"Unable to connect to BingX websocket:\n\n{exception}\n\nPrices will not update until the connection is established.")
 
     publicWebsocket.updateSubscriptions(account.getSymbols())
+
+    try:
+        history.loadRecent(account)
+    except Exception as exception:
+        logger.error(f"Unable to load closed positions history: {exception}")
+
     logger.info("Startup completed.")
 
     lastListenKeyRenew = time.time()
@@ -133,7 +145,7 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
 def main() -> None:
     app = QApplication(sys.argv)
     account = Account()
-    account.onPositionRemoved = alarms.removePosition
+    account.onPositionRemoved = lambda position: onPositionRemoved(account, position)
     window = PositionMonitorWindow(account)
     window.show()
     backendThread = threading.Thread(target=runBackend, args=(account, window), daemon=True)

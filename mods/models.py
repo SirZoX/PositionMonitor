@@ -61,6 +61,27 @@ class Position:
 
 
 @dataclass
+class ClosedPosition:
+    positionId: str = ""
+    symbol: str = ""
+    side: str = ""
+    leverage: int = 1
+    entryPrice: float = 0.0
+    quantity: float = 0.0
+    netProfit: float = 0.0
+    openTime: int = 0
+    closeTime: int = 0
+
+    def calculateRoi(self) -> float:
+        investment = self.entryPrice * self.quantity / self.leverage if self.leverage else 0.0
+
+        if investment == 0:
+            return 0.0
+
+        return self.netProfit / investment * 100
+
+
+@dataclass
 class Ticker:
     symbol: str = ""
     bid: float = 0.0
@@ -73,7 +94,8 @@ class Account:
     positions: dict = field(default_factory=dict)
     tickers: dict = field(default_factory=dict)
     balances: list = field(default_factory=list)
-    onPositionRemoved: Optional[Callable[[str], None]] = None
+    closedPositions: list = field(default_factory=list)
+    onPositionRemoved: Optional[Callable[[Position], None]] = None
 
     def addPosition(self, position: Position) -> None:
         self.positions[position.positionKey()] = position
@@ -98,10 +120,10 @@ class Account:
         for existingKey in list(self.positions.keys()):
 
             if existingKey not in newKeys:
-                del self.positions[existingKey]
+                removedPosition = self.positions.pop(existingKey)
 
                 if self.onPositionRemoved is not None:
-                    self.onPositionRemoved(existingKey)
+                    self.onPositionRemoved(removedPosition)
 
         for position in positions:
             existing = self.positions.get(position.positionKey())
@@ -114,6 +136,10 @@ class Account:
                 position.stopLossOrders = existing.stopLossOrders
 
             self.positions[position.positionKey()] = position
+
+
+    def addClosedPosition(self, closedPosition: ClosedPosition, limit: int) -> None:
+        self.closedPositions = ([closedPosition] + self.closedPositions)[:limit]
 
 
     def setOrders(self, orders: list) -> None:

@@ -1,8 +1,11 @@
-from PyQt6.QtWidgets import QMainWindow, QTableWidget, QTableWidgetItem, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QPushButton, QTextEdit, QDialog, QLineEdit, QMessageBox
+from datetime import datetime
+
+from PyQt6.QtWidgets import QMainWindow, QTableWidget, QTableWidgetItem, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QPushButton, QTextEdit, QDialog, QLineEdit, QMessageBox, QHeaderView, QAbstractItemView
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from mods import alarms
 from mods import logger
+from mods.history import HISTORY_LIMIT
 
 
 class AlarmDialog(QDialog):
@@ -66,6 +69,8 @@ class AlarmDialog(QDialog):
 
 class PositionMonitorWindow(QMainWindow):
     WINDOW_WIDTH = 1400
+    WINDOW_HEIGHT = 950
+    HISTORY_ROW_HEIGHT = 22
     logSignal = pyqtSignal(str)
     errorSignal = pyqtSignal(str)
 
@@ -73,7 +78,7 @@ class PositionMonitorWindow(QMainWindow):
         super().__init__()
         self.account = account
         self.setWindowTitle("PosMon - Position Monitor")
-        self.setGeometry(100, 100, self.WINDOW_WIDTH, 700)
+        self.setGeometry(100, 50, self.WINDOW_WIDTH, self.WINDOW_HEIGHT)
         centralWidget = QWidget()
         self.setCentralWidget(centralWidget)
         layout = QVBoxLayout()
@@ -105,6 +110,9 @@ class PositionMonitorWindow(QMainWindow):
         self.table.horizontalHeader().setStretchLastSection(False)
         self.applyTheme()
         layout.addWidget(self.table, 6)
+        self.renderedClosedPositions = None
+        self.historyTable = self.createHistoryTable()
+        layout.addWidget(self.historyTable)
         self.logText = QTextEdit()
         self.logText.setReadOnly(True)
         self.logText.setStyleSheet("background-color: #1a1a1a; color: #e0e0e0; font-family: Courier; font-size: 9pt; border: none;")
@@ -164,6 +172,81 @@ class PositionMonitorWindow(QMainWindow):
         cellFont.setPointSize(10)
         self.table.setFont(cellFont)
 
+    def createHistoryTable(self) -> QTableWidget:
+        historyTable = QTableWidget()
+        historyTable.setColumnCount(7)
+        historyTable.setHorizontalHeaderLabels(["Closed", "Symbol", "Side", "Lev", "PnL", "ROI", "Duration"])
+        historyTable.setStyleSheet("QTableWidget::item { padding: 0px 4px; } QHeaderView::section { padding: 2px; }")
+        historyTable.setAlternatingRowColors(True)
+        historyTable.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        historyTable.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        historyTable.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        historyTable.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        historyTable.verticalHeader().setVisible(False)
+        historyTable.verticalHeader().setMinimumSectionSize(self.HISTORY_ROW_HEIGHT)
+        historyTable.verticalHeader().setDefaultSectionSize(self.HISTORY_ROW_HEIGHT)
+        cellFont = QFont()
+        cellFont.setPointSize(10)
+        historyTable.setFont(cellFont)
+        headerHeight = historyTable.horizontalHeader().sizeHint().height()
+        historyTable.setFixedHeight(headerHeight + HISTORY_LIMIT * self.HISTORY_ROW_HEIGHT + 4)
+        return historyTable
+
+    def createItem(self, value: str, isColorized: bool) -> QTableWidgetItem:
+        item = QTableWidgetItem(value)
+        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        cellFont = QFont()
+        cellFont.setPointSize(10)
+        item.setFont(cellFont)
+
+        if isColorized:
+            isNegative = float(value.rstrip('%')) < 0
+
+            if isNegative:
+                item.setForeground(QColor("#ff6b6b"))
+            else:
+                item.setForeground(QColor("#51cf66"))
+        else:
+            item.setForeground(QColor("#e0e0e0"))
+        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        return item
+
+    def updateHistoryTable(self) -> None:
+        closedPositions = self.account.closedPositions
+
+        if closedPositions is self.renderedClosedPositions:
+            return
+
+        self.renderedClosedPositions = closedPositions
+        self.historyTable.setRowCount(len(closedPositions))
+
+        for row, closedPosition in enumerate(closedPositions):
+            items = [
+                (datetime.fromtimestamp(closedPosition.closeTime / 1000).strftime("%d/%m/%Y %H:%M"), False),
+                (closedPosition.symbol.replace("-USDT", ""), False),
+                (closedPosition.side, False),
+                (f"{closedPosition.leverage}X", False),
+                (f"{closedPosition.netProfit:.2f}", True),
+                (f"{closedPosition.calculateRoi():.2f}%", True),
+                (self.formatDuration(closedPosition.closeTime - closedPosition.openTime), False)
+            ]
+
+            for col, (value, isColorized) in enumerate(items):
+                self.historyTable.setItem(row, col, self.createItem(value, isColorized))
+
+    def formatDuration(self, durationMs: int) -> str:
+        totalMinutes = max(durationMs, 0) // 60000
+        days, remainingMinutes = divmod(totalMinutes, 1440)
+        hours, minutes = divmod(remainingMinutes, 60)
+
+        if days:
+            return f"{days}d {hours}h {minutes}m"
+
+        if hours:
+            return f"{hours}h {minutes}m"
+
+        return f"{minutes}m"
+
     def updateTable(self) -> None:
         positions = sorted(
             self.account.positions.values(),
@@ -198,24 +281,7 @@ class PositionMonitorWindow(QMainWindow):
             ]
 
             for col, (value, isColorized) in enumerate(items):
-                item = QTableWidgetItem(value)
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                cellFont = QFont()
-                cellFont.setPointSize(10)
-                item.setFont(cellFont)
-
-                if isColorized:
-                    isNegative = float(value.rstrip('%')) < 0
-
-                    if isNegative:
-                        item.setForeground(QColor("#ff6b6b"))
-                    else:
-                        item.setForeground(QColor("#51cf66"))
-                else:
-                    item.setForeground(QColor("#e0e0e0"))
-                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-
-                self.table.setItem(row, col, item)
+                self.table.setItem(row, col, self.createItem(value, isColorized))
 
             actionsWidget = QWidget()
             actionsLayout = QHBoxLayout()
@@ -251,6 +317,7 @@ class PositionMonitorWindow(QMainWindow):
         for row in range(self.table.rowCount()):
             self.table.setRowHeight(row, 32)
 
+        self.updateHistoryTable()
         self.statusLabel.setText("Last update: just now")
 
 
