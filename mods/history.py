@@ -1,3 +1,5 @@
+import json
+import os
 import threading
 import time
 
@@ -11,6 +13,11 @@ HISTORY_WINDOW_MS = 89 * 24 * 3600 * 1000
 CLOSE_RETRY_SECONDS = 3
 CLOSE_RETRY_ATTEMPTS = 10
 CLOSE_MATCH_WINDOW_MS = 5 * 60 * 1000
+NOTIFIED_FILE = "notified.json"
+NOTIFIED_KEEP = 100
+
+_notifiedIds = None
+_notifyLock = threading.Lock()
 
 
 def _queryWindow() -> tuple:
@@ -75,9 +82,51 @@ def _resolveClose(account, position, detectedAt: int) -> None:
     logger.error(f"Closed position not found in history: {position.symbol} {position.side}")
 
 
+def notifyPending(account) -> None:
+    isFirstRun = not os.path.exists(NOTIFIED_FILE)
+    claimed = _claimNotified(list(reversed(account.closedPositions)))
+
+    if isFirstRun or not claimed:
+        return
+
+    _sendClosed(claimed)
+
+
 def _notifyClose(closedPosition) -> None:
-    icon = "\U0001F7E2" if closedPosition.netProfit >= 0 else "\U0001F534"
-    roi = closedPosition.calculateRoi()
-    message = f"{icon} Closed {closedPosition.symbol} {closedPosition.side} {closedPosition.leverage}X: {closedPosition.netProfit:+.2f} USDT ({roi:+.2f}%)"
-    logger.info(message)
-    telegram.sendMessage(message)
+    if _claimNotified([closedPosition]):
+        _sendClosed([closedPosition])
+
+
+def _claimNotified(closedPositions: list) -> list:
+    global _notifiedIds
+
+    with _notifyLock:
+        if _notifiedIds is None:
+            _notifiedIds = []
+
+            if os.path.exists(NOTIFIED_FILE):
+                with open(NOTIFIED_FILE, "r", encoding="utf-8") as file:
+                    _notifiedIds = json.load(file)
+
+        claimed = [closedPosition for closedPosition in closedPositions if closedPosition.positionId not in _notifiedIds]
+
+        if claimed:
+            _notifiedIds = (_notifiedIds + [closedPosition.positionId for closedPosition in claimed])[-NOTIFIED_KEEP:]
+
+            with open(NOTIFIED_FILE, "w", encoding="utf-8") as file:
+                json.dump(_notifiedIds, file, indent=2)
+
+        return claimed
+
+
+def _sendClosed(closedPositions: list) -> None:
+    lines = []
+
+    for closedPosition in closedPositions:
+        icon = "\U0001F7E2" if closedPosition.netProfit >= 0 else "\U0001F534"
+        roi = closedPosition.calculateRoi()
+        line = f"{icon} Closed {closedPosition.symbol} {closedPosition.side} {closedPosition.leverage}X: {closedPosition.netProfit:+.2f} USDT ({roi:+.2f}%)"
+        logger.info(line)
+        lines.append(line)
+
+    telegram.sendMessage("\n".join(lines))

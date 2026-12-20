@@ -103,6 +103,12 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
         except Exception as exception:
             logger.error(f"Unable to refresh orders: {exception}")
 
+    try:
+        history.loadRecent(account)
+        history.notifyPending(account)
+    except Exception as exception:
+        logger.error(f"Unable to load closed positions history: {exception}")
+
     privateWebsocket = PrivateWebSocket(config, listenKey, onAccountUpdate=refreshPositions, onOrderUpdate=refreshOrders)
     privateWebsocket.start()
     publicWebsocket.start()
@@ -114,12 +120,6 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
         window.showError(f"Unable to connect to BingX websocket:\n\n{exception}\n\nPrices will not update until the connection is established.")
 
     publicWebsocket.updateSubscriptions(account.getSymbols())
-
-    try:
-        history.loadRecent(account)
-    except Exception as exception:
-        logger.error(f"Unable to load closed positions history: {exception}")
-
     logger.info("Startup completed.")
 
     lastListenKeyRenew = time.time()
