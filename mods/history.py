@@ -4,14 +4,14 @@ import time
 from mods import api
 from mods import logger
 from mods import telegram
+from mods.models import ClosedPosition
 
 
 HISTORY_LIMIT = 15
 HISTORY_WINDOW_MS = 89 * 24 * 3600 * 1000
-CLOSE_RETRY_SECONDS = 5
-CLOSE_RETRY_ATTEMPTS = 12
-CLOSE_MATCH_WINDOW_MS = 5 * 60 * 1000
-CLOSE_MATCH_PAGES = 3
+CLOSE_RETRY_SECONDS = 3
+CLOSE_RETRY_ATTEMPTS = 10
+ORDERS_WINDOW_MS = 7 * 24 * 3600 * 1000 - 60000
 
 
 def _queryWindow() -> tuple:
@@ -57,15 +57,14 @@ def onPositionClosed(account, position) -> None:
 
 
 def _resolveClose(account, position, detectedAt: int) -> None:
-    knownIds = {closedPosition.positionId for closedPosition in account.closedPositions}
-
+    # positionHistory lags up to an hour behind, so the result is rebuilt from the filled orders
     for _ in range(CLOSE_RETRY_ATTEMPTS):
         time.sleep(CLOSE_RETRY_SECONDS)
 
         try:
-            closedPosition = _findClosed(position, detectedAt, knownIds)
+            closedPosition = _buildClosed(position, detectedAt)
         except Exception as exception:
-            logger.error(f"Unable to read position history: {exception}")
+            logger.error(f"Unable to read closed position: {exception}")
             continue
 
         if closedPosition is not None:
@@ -73,22 +72,48 @@ def _resolveClose(account, position, detectedAt: int) -> None:
             _notifyClose(closedPosition)
             return
 
-    logger.error(f"Closed position not found in history: {position.symbol} {position.side}")
+    logger.error(f"Closed position not found in orders: {position.symbol} {position.side}")
 
 
-def _findClosed(position, detectedAt: int, knownIds: set):
-    startTs, endTs = _queryWindow()
+def _buildClosed(position, detectedAt: int):
+    orders = api.getFilledOrders(position.symbol, detectedAt - ORDERS_WINDOW_MS, detectedAt)
+    orders = [order for order in orders if order.get("positionSide", "").upper() in ("BOTH", position.side)]
+    orders.sort(key=lambda order: int(order.get("updateTime", 0)), reverse=True)
+    positionOrders = []
+    netQuantity = 0.0
 
-    for pageIndex in range(1, CLOSE_MATCH_PAGES + 1):
-        closedPosition = api.getClosedPosition(position.symbol, startTs, endTs, pageIndex)
+    for order in orders:
+        quantity = float(order.get("executedQty") or 0)
+        netQuantity += quantity if order.get("side", "").upper() == "BUY" else -quantity
+        positionOrders.append(order)
 
-        if closedPosition is None or closedPosition.closeTime < detectedAt - CLOSE_MATCH_WINDOW_MS:
-            return None
+        if abs(netQuantity) < 1e-9:
+            break
+    else:
+        return None
 
-        if closedPosition.side == position.side and closedPosition.positionId not in knownIds:
-            return closedPosition
+    if len(positionOrders) < 2:
+        return None
 
-    return None
+    openingSide = "BUY" if position.side == "LONG" else "SELL"
+    openingOrders = [order for order in positionOrders if order.get("side", "").upper() == openingSide]
+    openedQuantity = sum(float(order.get("executedQty") or 0) for order in openingOrders)
+    openedValue = sum(float(order.get("executedQty") or 0) * float(order.get("avgPrice") or 0) for order in openingOrders)
+    openTime = int(positionOrders[-1].get("updateTime", 0))
+    closeTime = int(positionOrders[0].get("updateTime", 0))
+    tradesProfit = sum(float(order.get("profit") or 0) + float(order.get("commission") or 0) for order in positionOrders)
+
+    closedPosition = ClosedPosition()
+    closedPosition.positionId = str(positionOrders[-1].get("positionID", ""))
+    closedPosition.symbol = position.symbol
+    closedPosition.side = position.side
+    closedPosition.leverage = int(float(str(positionOrders[-1].get("leverage") or position.leverage).rstrip("Xx")))
+    closedPosition.entryPrice = openedValue / openedQuantity if openedQuantity else 0.0
+    closedPosition.quantity = openedQuantity
+    closedPosition.netProfit = tradesProfit + api.getFundingTotal(position.symbol, openTime, closeTime)
+    closedPosition.openTime = openTime
+    closedPosition.closeTime = closeTime
+    return closedPosition
 
 
 def _notifyClose(closedPosition) -> None:

@@ -134,6 +134,28 @@ def getClosedPosition(symbol: str, startTs: int, endTs: int, pageIndex: int):
     return closedPosition
 
 
+def getFilledOrders(symbol: str, startTime: int, endTime: int) -> list:
+    payload = sendRequest("GET", "/openApi/swap/v2/trade/allOrders", {
+        "symbol": symbol,
+        "startTime": startTime,
+        "endTime": endTime,
+        "limit": 1000
+    })
+    orders = (payload.get("data") or {}).get("orders") or []
+    return [order for order in orders if float(order.get("executedQty") or 0) > 0]
+
+
+def getFundingTotal(symbol: str, startTime: int, endTime: int) -> float:
+    payload = sendRequest("GET", "/openApi/swap/v2/user/income", {
+        "symbol": symbol,
+        "incomeType": "FUNDING_FEE",
+        "startTime": startTime,
+        "endTime": endTime,
+        "limit": 1000
+    })
+    return sum(float(item.get("income") or 0) for item in payload.get("data") or [])
+
+
 def getBalance() -> list:
     payload = sendRequest("GET", "/openApi/swap/v3/user/balance")
     return payload.get("data", [])
