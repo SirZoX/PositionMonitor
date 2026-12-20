@@ -138,10 +138,6 @@ class Account:
             self.positions[position.positionKey()] = position
 
 
-    def addClosedPosition(self, closedPosition: ClosedPosition, limit: int) -> None:
-        self.closedPositions = ([closedPosition] + self.closedPositions)[:limit]
-
-
     def setOrders(self, orders: list) -> None:
         for position in self.positions.values():
             position.takeProfitOrders = []

@@ -4,14 +4,13 @@ import time
 from mods import api
 from mods import logger
 from mods import telegram
-from mods.models import ClosedPosition
 
 
 HISTORY_LIMIT = 15
 HISTORY_WINDOW_MS = 89 * 24 * 3600 * 1000
 CLOSE_RETRY_SECONDS = 3
 CLOSE_RETRY_ATTEMPTS = 10
-ORDERS_WINDOW_MS = 7 * 24 * 3600 * 1000 - 60000
+CLOSE_MATCH_WINDOW_MS = 5 * 60 * 1000
 
 
 def _queryWindow() -> tuple:
@@ -19,11 +18,16 @@ def _queryWindow() -> tuple:
     return now - HISTORY_WINDOW_MS, now
 
 
+def _mergeRecent(current: list, fetched: list) -> list:
+    byId = {closedPosition.positionId: closedPosition for closedPosition in current + fetched}
+    return sorted(byId.values(), key=lambda item: item.closeTime, reverse=True)[:HISTORY_LIMIT]
+
+
 def loadRecent(account) -> None:
-    startTs, endTs = _queryWindow()
+    startTime, endTime = _queryWindow()
     latestBySymbol = {}
 
-    for income in api.getRealizedPnl(startTs, endTs):
+    for income in api.getRealizedPnl(startTime, endTime):
         symbol = income.get("symbol", "")
         incomeTime = int(income.get("time", 0))
         if incomeTime > latestBySymbol.get(symbol, 0):
@@ -35,18 +39,7 @@ def loadRecent(account) -> None:
         if len(closedPositions) >= HISTORY_LIMIT and latestTime < closedPositions[-1].closeTime:
             break
 
-        for pageIndex in range(1, HISTORY_LIMIT + 1):
-            closedPosition = api.getClosedPosition(symbol, startTs, endTs, pageIndex)
-
-            if closedPosition is None:
-                break
-
-            if len(closedPositions) >= HISTORY_LIMIT and closedPosition.closeTime < closedPositions[-1].closeTime:
-                break
-
-            closedPositions.append(closedPosition)
-            closedPositions.sort(key=lambda item: item.closeTime, reverse=True)
-            closedPositions = closedPositions[:HISTORY_LIMIT]
+        closedPositions = _mergeRecent(closedPositions, api.getPositionHistory(symbol, startTime, endTime))
 
     account.closedPositions = closedPositions
 
@@ -57,63 +50,29 @@ def onPositionClosed(account, position) -> None:
 
 
 def _resolveClose(account, position, detectedAt: int) -> None:
-    # positionHistory lags up to an hour behind, so the result is rebuilt from the filled orders
+    knownIds = {closedPosition.positionId for closedPosition in account.closedPositions}
+
     for _ in range(CLOSE_RETRY_ATTEMPTS):
         time.sleep(CLOSE_RETRY_SECONDS)
 
         try:
-            closedPosition = _buildClosed(position, detectedAt)
+            startTime, endTime = _queryWindow()
+            fetched = api.getPositionHistory(position.symbol, startTime, endTime)
         except Exception as exception:
-            logger.error(f"Unable to read closed position: {exception}")
+            logger.error(f"Unable to read position history: {exception}")
             continue
 
+        closedPosition = next((
+            item for item in fetched
+            if item.side == position.side and item.positionId not in knownIds and item.closeTime >= detectedAt - CLOSE_MATCH_WINDOW_MS
+        ), None)
+
         if closedPosition is not None:
-            account.addClosedPosition(closedPosition, HISTORY_LIMIT)
+            account.closedPositions = _mergeRecent(account.closedPositions, fetched)
             _notifyClose(closedPosition)
             return
 
-    logger.error(f"Closed position not found in orders: {position.symbol} {position.side}")
-
-
-def _buildClosed(position, detectedAt: int):
-    orders = api.getFilledOrders(position.symbol, detectedAt - ORDERS_WINDOW_MS, detectedAt)
-    orders = [order for order in orders if order.get("positionSide", "").upper() in ("BOTH", position.side)]
-    orders.sort(key=lambda order: int(order.get("updateTime", 0)), reverse=True)
-    positionOrders = []
-    netQuantity = 0.0
-
-    for order in orders:
-        quantity = float(order.get("executedQty") or 0)
-        netQuantity += quantity if order.get("side", "").upper() == "BUY" else -quantity
-        positionOrders.append(order)
-
-        if abs(netQuantity) < 1e-9:
-            break
-    else:
-        return None
-
-    if len(positionOrders) < 2:
-        return None
-
-    openingSide = "BUY" if position.side == "LONG" else "SELL"
-    openingOrders = [order for order in positionOrders if order.get("side", "").upper() == openingSide]
-    openedQuantity = sum(float(order.get("executedQty") or 0) for order in openingOrders)
-    openedValue = sum(float(order.get("executedQty") or 0) * float(order.get("avgPrice") or 0) for order in openingOrders)
-    openTime = int(positionOrders[-1].get("updateTime", 0))
-    closeTime = int(positionOrders[0].get("updateTime", 0))
-    tradesProfit = sum(float(order.get("profit") or 0) + float(order.get("commission") or 0) for order in positionOrders)
-
-    closedPosition = ClosedPosition()
-    closedPosition.positionId = str(positionOrders[-1].get("positionID", ""))
-    closedPosition.symbol = position.symbol
-    closedPosition.side = position.side
-    closedPosition.leverage = int(float(str(positionOrders[-1].get("leverage") or position.leverage).rstrip("Xx")))
-    closedPosition.entryPrice = openedValue / openedQuantity if openedQuantity else 0.0
-    closedPosition.quantity = openedQuantity
-    closedPosition.netProfit = tradesProfit + api.getFundingTotal(position.symbol, openTime, closeTime)
-    closedPosition.openTime = openTime
-    closedPosition.closeTime = closeTime
-    return closedPosition
+    logger.error(f"Closed position not found in history: {position.symbol} {position.side}")
 
 
 def _notifyClose(closedPosition) -> None:
