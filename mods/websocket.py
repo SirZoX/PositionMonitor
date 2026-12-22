@@ -7,6 +7,9 @@ from websocket import WebSocketApp
 from mods import logger
 
 
+PRIVATE_HEARTBEAT_SECONDS = 30
+
+
 def decodePayload(message) -> str:
     if isinstance(message, bytes):
 
@@ -147,6 +150,21 @@ class PrivateWebSocket:
     def start(self) -> None:
         self.running = True
         threading.Thread(target=self.run, daemon=True).start()
+        threading.Thread(target=self.heartbeat, daemon=True).start()
+
+
+    def heartbeat(self) -> None:
+        # BingX never pings the private stream and drops it after ~10 idle minutes, so the client pings it.
+        while self.running:
+            time.sleep(PRIVATE_HEARTBEAT_SECONDS)
+
+            if not self.connected or self.ws is None:
+                continue
+
+            try:
+                self.ws.send("Ping")
+            except Exception:
+                pass
 
 
     def stop(self) -> None:

@@ -89,7 +89,13 @@ class PositionMonitorWindow(QMainWindow):
         statusFont.setPointSize(9)
         self.statusLabel.setFont(statusFont)
         self.statusLabel.setStyleSheet("color: #888888;")
-        layout.addWidget(self.statusLabel)
+        self.dailyPnlLabel = QLabel()
+        self.dailyPnlLabel.setFont(statusFont)
+        statusLayout = QHBoxLayout()
+        statusLayout.addWidget(self.statusLabel)
+        statusLayout.addStretch()
+        statusLayout.addWidget(self.dailyPnlLabel)
+        layout.addLayout(statusLayout)
         self.table = QTableWidget()
         self.table.setColumnCount(12)
         self.table.setHorizontalHeaderLabels([
@@ -234,6 +240,13 @@ class PositionMonitorWindow(QMainWindow):
             for col, (value, isColorized) in enumerate(items):
                 self.historyTable.setItem(row, col, self.createItem(value, isColorized))
 
+    def updateDailyPnl(self) -> None:
+        midnightMs = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000
+        dailyPnl = sum(closedPosition.netProfit for closedPosition in self.account.closedPositions if closedPosition.closeTime >= midnightMs)
+        color = "#ff6b6b" if dailyPnl < 0 else "#51cf66"
+        self.dailyPnlLabel.setText(f"Today PnL: {dailyPnl:+.2f} USDT")
+        self.dailyPnlLabel.setStyleSheet(f"color: {color}; font-weight: bold;")
+
     def formatDuration(self, durationMs: int) -> str:
         totalMinutes = max(durationMs, 0) // 60000
         days, remainingMinutes = divmod(totalMinutes, 1440)
@@ -318,6 +331,7 @@ class PositionMonitorWindow(QMainWindow):
             self.table.setRowHeight(row, 32)
 
         self.updateHistoryTable()
+        self.updateDailyPnl()
         self.statusLabel.setText("Last update: just now")
 
 
