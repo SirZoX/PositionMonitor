@@ -129,11 +129,11 @@ class PublicWebSocket:
     def onMessage(self, ws, message) -> None:
 
         text = decodePayload(message)
-        emitRaw("PUB", text)
-
         if text == "Ping":
             ws.send("Pong")
             return
+
+        emitRaw("PUB", text)
 
         payload = json.loads(text)
         data = payload.get("data")
@@ -238,10 +238,10 @@ class PrivateWebSocket:
     def onMessage(self, ws, message) -> None:
         self.lastMessageAt = time.time()
         text = decodePayload(message)
-        emitRaw("PRIV", text)
         if text == "Ping":
             ws.send("Pong")
             return
+        emitRaw("PRIV", text)
         payload = json.loads(text)
         event = payload.get("e")
 
