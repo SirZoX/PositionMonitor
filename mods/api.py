@@ -1,5 +1,10 @@
+import threading
+import time
+from email.utils import parsedate_to_datetime
+
 import requests
 
+from mods import logger
 from mods.auth import BingXAuth
 from mods.models import ClosedPosition
 from mods.models import Order
@@ -10,6 +15,57 @@ session = requests.Session()
 auth = None
 baseUrl = ""
 timeout = 10
+
+RATE_LIMIT_STATUSES = (418, 429)
+RATE_LIMIT_CODE = 100410
+DEFAULT_BLOCK_SECONDS = {418: 300, 429: 60, RATE_LIMIT_CODE: 60}
+MAX_BLOCK_SECONDS = 900
+
+blockedUntil = 0.0
+consecutiveLimits = 0
+_rateLock = threading.Lock()
+
+
+class RateLimitError(Exception):
+    def __init__(self, retryAfter: float):
+        super().__init__(f"BingX rate limit: REST paused for {retryAfter:.0f}s")
+        self.retryAfter = retryAfter
+
+
+def remainingBlock() -> float:
+    return max(blockedUntil - time.time(), 0.0)
+
+
+def _parseRetryAfter(value) -> float | None:
+    if not value:
+        return None
+
+    try:
+        return max(float(value), 0.0)
+    except ValueError:
+        pass
+
+    try:
+        return max(parsedate_to_datetime(value).timestamp() - time.time(), 0.0)
+    except (TypeError, ValueError):
+        return None
+
+
+def _block(reason: int, retryAfter: float | None) -> None:
+    global blockedUntil, consecutiveLimits
+
+    with _rateLock:
+        consecutiveLimits += 1
+
+        if retryAfter is None:
+            # No Retry-After: back off harder on every consecutive limit
+            retryAfter = min(DEFAULT_BLOCK_SECONDS[reason] * 2 ** (consecutiveLimits - 1), MAX_BLOCK_SECONDS)
+
+        blockedUntil = max(blockedUntil, time.time() + retryAfter)
+        seconds = blockedUntil - time.time()
+
+    logger.error(f"BingX rate limit ({reason}): REST paused for {seconds:.0f}s")
+    raise RateLimitError(seconds)
 
 
 def initApi(config: dict) -> None:
@@ -24,6 +80,12 @@ def initApi(config: dict) -> None:
 
 
 def sendRequest(method: str, endpoint: str, params: dict | None = None) -> dict:
+    global consecutiveLimits
+    waitSeconds = remainingBlock()
+
+    if waitSeconds > 0:
+        raise RateLimitError(waitSeconds)
+
     queryString = auth.buildSignedQuery(params)
     url = f"{baseUrl}{endpoint}?{queryString}"
     response = session.request(
@@ -33,6 +95,11 @@ def sendRequest(method: str, endpoint: str, params: dict | None = None) -> dict:
         timeout=timeout
     )
 
+    retryAfter = _parseRetryAfter(response.headers.get("Retry-After"))
+
+    if response.status_code in RATE_LIMIT_STATUSES:
+        _block(response.status_code, retryAfter)
+
     response.raise_for_status()
     payload = response.json()
 
@@ -40,6 +107,11 @@ def sendRequest(method: str, endpoint: str, params: dict | None = None) -> dict:
         raise Exception(f"Invalid response format: {payload}")
 
     code = payload.get("code")
+
+    if str(code) == str(RATE_LIMIT_CODE):
+        _block(RATE_LIMIT_CODE, retryAfter)
+
+    consecutiveLimits = 0
 
     if code is not None and code not in (0, "0"):
         raise Exception(f'BingX API error {code}: {payload.get("msg")}')

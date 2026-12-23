@@ -95,6 +95,7 @@ class Account:
     tickers: dict = field(default_factory=dict)
     balances: list = field(default_factory=list)
     closedPositions: list = field(default_factory=list)
+    openOrders: list = field(default_factory=list)
     onPositionRemoved: Optional[Callable[[Position], None]] = None
 
     def addPosition(self, position: Position) -> None:
@@ -132,18 +133,24 @@ class Account:
                 position.bid = existing.bid
                 position.ask = existing.ask
                 position.lastUpdate = existing.lastUpdate
-                position.takeProfitOrders = existing.takeProfitOrders
-                position.stopLossOrders = existing.stopLossOrders
 
             self.positions[position.positionKey()] = position
 
+        # Orders are no longer polled, so new positions take their TP/SL from the last known open orders
+        self.attachOrders()
+
 
     def setOrders(self, orders: list) -> None:
+        self.openOrders = orders
+        self.attachOrders()
+
+
+    def attachOrders(self) -> None:
         for position in self.positions.values():
             position.takeProfitOrders = []
             position.stopLossOrders = []
 
-        for order in orders:
+        for order in self.openOrders:
             positionKey = f"{order.symbol}_{order.positionSide}"
             position = self.positions.get(positionKey)
 

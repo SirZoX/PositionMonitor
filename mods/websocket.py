@@ -8,6 +8,7 @@ from mods import logger
 
 
 PRIVATE_HEARTBEAT_SECONDS = 30
+PRIVATE_STALE_SECONDS = 90
 
 
 def decodePayload(message) -> str:
@@ -138,13 +139,15 @@ class PublicWebSocket:
 
 
 class PrivateWebSocket:
-    def __init__(self, config: dict, listenKey: str, onAccountUpdate, onOrderUpdate):
+    def __init__(self, config: dict, listenKey: str, onAccountUpdate, onOrderUpdate, onConnected=None):
         self.wsUrl = f'{config["wsPrivateUrl"]}?listenKey={listenKey}'
         self.onAccountUpdate = onAccountUpdate
         self.onOrderUpdate = onOrderUpdate
+        self.onConnected = onConnected
         self.ws = None
         self.running = False
         self.connected = False
+        self.lastMessageAt = 0.0
 
 
     def start(self) -> None:
@@ -161,10 +164,23 @@ class PrivateWebSocket:
             if not self.connected or self.ws is None:
                 continue
 
+            if not self.isHealthy():
+                # BingX answers every Ping, so silence means a dead link: force a reconnect
+                logger.error("Private websocket stale, reconnecting.")
+                self.ws.close()
+                continue
+
             try:
                 self.ws.send("Ping")
             except Exception:
                 pass
+
+
+    def isHealthy(self, now: float | None = None) -> bool:
+        if now is None:
+            now = time.time()
+
+        return self.connected and now - self.lastMessageAt < PRIVATE_STALE_SECONDS
 
 
     def stop(self) -> None:
@@ -200,8 +216,12 @@ class PrivateWebSocket:
 
 
     def onOpen(self, ws) -> None:
+        self.lastMessageAt = time.time()
         self.connected = True
         logger.info("Private websocket connected.")
+
+        if self.onConnected is not None:
+            self.onConnected()
 
     def onClose(self, ws, code, message) -> None:
         self.connected = False
@@ -212,6 +232,7 @@ class PrivateWebSocket:
 
 
     def onMessage(self, ws, message) -> None:
+        self.lastMessageAt = time.time()
         text = decodePayload(message)
         if text == "Ping":
             ws.send("Pong")

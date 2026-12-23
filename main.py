@@ -9,6 +9,7 @@ from mods import alarms
 from mods import api
 from mods import history
 from mods import logger
+from mods import sync
 from mods import telegram
 from mods.gui import PositionMonitorWindow
 from mods.models import Account
@@ -68,11 +69,6 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
         logger.info("Connecting to BingX...")
         exchangeInfo = api.getExchangeInfo()
         contractSizes = buildContractSizes(exchangeInfo)
-        positions = api.getPositions()
-        applyContractSizes(positions, contractSizes)
-        account.setPositions(positions)
-        account.setOrders(api.getOrders())
-        account.balances = api.getBalance()
         listenKey = api.createListenKey()
     except Exception as exception:
         logger.error(f"Startup failed: {exception}")
@@ -87,21 +83,50 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
                 alarms.checkAlarms(position, midPrice)
 
     publicWebsocket = PublicWebSocket(config, onTicker=onTicker)
+    accountLock = threading.Lock()
 
     def refreshPositions() -> None:
-        try:
-            freshPositions = api.getPositions()
-            applyContractSizes(freshPositions, contractSizes)
+        freshPositions = api.getPositions()
+        applyContractSizes(freshPositions, contractSizes)
+        with accountLock:
             account.setPositions(freshPositions)
-            publicWebsocket.updateSubscriptions(account.getSymbols())
-        except Exception as exception:
-            logger.error(f"Unable to refresh positions: {exception}")
+        publicWebsocket.updateSubscriptions(account.getSymbols())
 
     def refreshOrders() -> None:
-        try:
-            account.setOrders(api.getOrders())
-        except Exception as exception:
-            logger.error(f"Unable to refresh orders: {exception}")
+        freshOrders = api.getOrders()
+        with accountLock:
+            account.setOrders(freshOrders)
+
+    positionsRefresher = sync.CoalescedRefresher("positions", refreshPositions)
+    ordersRefresher = sync.CoalescedRefresher("orders", refreshOrders)
+    initialLoadStarted = threading.Event()
+
+    def onPrivateConnected() -> None:
+        # The initial load covers the first connection; any later one may have missed events
+        if initialLoadStarted.is_set():
+            positionsRefresher.request()
+            ordersRefresher.request()
+
+    privateWebsocket = PrivateWebSocket(config, listenKey, onAccountUpdate=positionsRefresher.request, onOrderUpdate=ordersRefresher.request, onConnected=onPrivateConnected)
+    privateWebsocket.start()
+
+    try:
+        privateWebsocket.waitForConnection()
+    except Exception as exception:
+        logger.error(f"{exception}")
+
+    try:
+        initialLoadStarted.set()
+        positions = api.getPositions()
+        applyContractSizes(positions, contractSizes)
+        account.setPositions(positions)
+        account.setOrders(api.getOrders())
+        account.balances = api.getBalance()
+    except Exception as exception:
+        privateWebsocket.stop()
+        logger.error(f"Startup failed: {exception}")
+        window.showError(f"Unable to connect to BingX:\n\n{exception}\n\nCheck apiKey / secretKey in config.json and your network connection.")
+        return
 
     try:
         history.loadRecent(account)
@@ -109,8 +134,8 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
     except Exception as exception:
         logger.error(f"Unable to load closed positions history: {exception}")
 
-    privateWebsocket = PrivateWebSocket(config, listenKey, onAccountUpdate=refreshPositions, onOrderUpdate=refreshOrders)
-    privateWebsocket.start()
+    positionsRefresher.start()
+    ordersRefresher.start()
     publicWebsocket.start()
 
     try:
@@ -122,9 +147,8 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
     publicWebsocket.updateSubscriptions(account.getSymbols())
     logger.info("Startup completed.")
 
+    fallbackPoller = sync.FallbackPoller(privateWebsocket.isHealthy, [positionsRefresher, ordersRefresher])
     lastListenKeyRenew = time.time()
-    lastPositionRefresh = time.time()
-    lastOrdersRefresh = time.time()
     while True:
         now = time.time()
         if now - lastListenKeyRenew >= LISTEN_KEY_RENEW_SECONDS:
@@ -133,13 +157,8 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
             except Exception as exception:
                 logger.error(f"Unable to renew ListenKey: {exception}")
             lastListenKeyRenew = now
-        if now - lastPositionRefresh >= 2.0:
-            refreshPositions()
-            lastPositionRefresh = now
-        if now - lastOrdersRefresh >= 3.0:
-            refreshOrders()
-            lastOrdersRefresh = now
-        time.sleep(0.5)
+        fallbackPoller.tick(now)
+        time.sleep(1)
 
 
 def main() -> None:
