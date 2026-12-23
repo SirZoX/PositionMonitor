@@ -18,6 +18,8 @@ from mods.websocket import PublicWebSocket
 
 
 LISTEN_KEY_RENEW_SECONDS = 1800
+# TP/SL edits made by hand do not reliably reach the private websocket, so open orders are polled while positions exist
+ORDERS_POLL_SECONDS = 5
 
 
 # ---------------------------------------------------------------------------------------
@@ -150,8 +152,13 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
 
     fallbackPoller = sync.FallbackPoller(privateWebsocket.isHealthy, [positionsRefresher, ordersRefresher])
     lastListenKeyRenew = time.time()
+    lastOrdersPoll = time.time()
     while True:
         now = time.time()
+        if now - lastOrdersPoll >= ORDERS_POLL_SECONDS:
+            if account.positions:
+                ordersRefresher.request()
+            lastOrdersPoll = now
         if now - lastListenKeyRenew >= LISTEN_KEY_RENEW_SECONDS:
             try:
                 api.keepAliveListenKey(listenKey)

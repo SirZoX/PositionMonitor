@@ -133,18 +133,16 @@ class PublicWebSocket:
             ws.send("Pong")
             return
 
-        emitRaw("PUB", text)
-
         payload = json.loads(text)
         data = payload.get("data")
-
-        if data is None:
-            return
-
-        symbol = data.get("s")
+        symbol = data.get("s") if isinstance(data, dict) else None
 
         if symbol is None:
+            emitRaw("PUB", text)
             return
+
+        quotes = ",".join(f'"{key}":"{data.get(key, "")}"' for key in ("b", "B", "a", "A"))
+        emitRaw("PUB", f"| {symbol} | {quotes}")
 
         bid = float(data.get("b", 0))
         ask = float(data.get("a", 0))
