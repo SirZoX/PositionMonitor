@@ -81,6 +81,7 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
         for position in list(account.positions.values()):
             if position.symbol == symbol:
                 alarms.checkAlarms(position, midPrice)
+        window.priceSignal.emit(symbol)
 
     publicWebsocket = PublicWebSocket(config, onTicker=onTicker)
     accountLock = threading.Lock()

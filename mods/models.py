@@ -47,15 +47,31 @@ class Position:
 
 
     def calculatePnl(self) -> float:
-        return self.unrealizedPnl
+        # A LONG closes at the bid and a SHORT at the ask; until the first tick, trust BingX
+        closePrice = self.bid if self.side == "LONG" else self.ask
+
+        if closePrice <= 0:
+            return self.unrealizedPnl
+
+        return self.pnlAt(closePrice)
+
+
+    def pnlAt(self, price: float) -> float:
+        direction = 1 if self.side == "LONG" else -1
+        return (price - self.entryPrice) * self.quantity * direction
+
+
+    def investment(self) -> float:
+        return self.entryPrice * self.quantity / self.leverage if self.leverage else 0.0
 
 
     def calculateRoi(self) -> float:
+        investment = self.investment()
 
-        if self.margin == 0:
+        if investment == 0:
             return 0.0
 
-        self.roi = self.unrealizedPnl / self.margin * 100
+        self.roi = self.calculatePnl() / investment * 100
 
         return self.roi
 
@@ -151,7 +167,13 @@ class Account:
             position.stopLossOrders = []
 
         for order in self.openOrders:
-            positionKey = f"{order.symbol}_{order.positionSide}"
+            positionSide = order.positionSide
+
+            if positionSide == "BOTH":
+                # One-way mode TP/SL carry no position side: a SELL closes a LONG and a BUY closes a SHORT
+                positionSide = "LONG" if order.side.upper() == "SELL" else "SHORT"
+
+            positionKey = f"{order.symbol}_{positionSide}"
             position = self.positions.get(positionKey)
 
             if position is None:

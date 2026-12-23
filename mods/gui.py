@@ -71,10 +71,11 @@ class AlarmDialog(QDialog):
 class PositionMonitorWindow(QMainWindow):
     WINDOW_WIDTH = 1400
     WINDOW_HEIGHT = 950
-    RAW_MAX_LINES = 1000
+    RAW_MAX_LINES = 100
     HISTORY_ROW_HEIGHT = 22
     logSignal = pyqtSignal(str)
     rawSignal = pyqtSignal(str)
+    priceSignal = pyqtSignal(str)
     errorSignal = pyqtSignal(str)
 
     def __init__(self, account):
@@ -139,6 +140,8 @@ class PositionMonitorWindow(QMainWindow):
         self.errorSignal.connect(self.onError)
         logger.setLogCallback(self.logSignal.emit)
         self.rawSignal.connect(self.addRaw)
+        self.rowPositions = []
+        self.priceSignal.connect(self.updatePrices)
         websocket.setRawCallback(self.rawSignal.emit)
         self.timer = QTimer()
         self.timer.timeout.connect(self.updateTable)
@@ -286,8 +289,8 @@ class PositionMonitorWindow(QMainWindow):
         for row, position in enumerate(positions):
             pnl = position.calculatePnl()
             roi = position.calculateRoi()
-            tpDisplay = self.formatOrders(position.takeProfitOrders, position.entryPrice, position.side, position.leverage)
-            slDisplay = self.formatOrders(position.stopLossOrders, position.entryPrice, position.side, position.leverage)
+            tpDisplay = self.formatOrders(position.takeProfitOrders, position)
+            slDisplay = self.formatOrders(position.stopLossOrders, position)
             symbolDisplay = position.symbol.replace("-USDT", "")
             sideDisplay = f"{position.side} {int(position.leverage)}X"
             investment = position.entryPrice * position.quantity / position.leverage
@@ -348,19 +351,38 @@ class PositionMonitorWindow(QMainWindow):
         self.statusLabel.setText("Last update: just now")
 
 
-    def formatOrders(self, orders: list, entryPrice: float, side: str, leverage: int) -> str:
+    def formatOrders(self, orders: list, position) -> str:
         if not orders:
             return "-"
         formatted = []
         for order in orders:
             price = order.triggerPrice
-            if entryPrice > 0:
-                priceDiff = (price - entryPrice) / entryPrice * 100 * leverage
-                direction = "+" if priceDiff > 0 else ""
-                formatted.append(f"{price:.4f} ({direction}{priceDiff:.2f}%)")
-            else:
-                formatted.append(f"{price:.4f}")
+            # Quantity 0 means the order closes the whole position
+            quantity = order.quantity if 0 < order.quantity < position.quantity else position.quantity
+            pnl = position.pnlAt(price) * quantity / position.quantity if position.quantity else 0.0
+            formatted.append(f"{price:.4f} ({pnl:+.2f})")
         return " | ".join(formatted)
+
+    def updatePrices(self, symbol: str) -> None:
+        # Called on every ticker: refresh only Bid, Ask, PnL and ROI of that symbol's rows
+        for row, rowPosition in enumerate(self.rowPositions):
+            if rowPosition.symbol != symbol or row >= self.table.rowCount():
+                continue
+
+            position = self.account.positions.get(rowPosition.positionKey())
+
+            if position is None:
+                continue
+
+            items = [
+                (5, f"{position.bid:.4f}", False),
+                (6, f"{position.ask:.4f}", False),
+                (7, f"{position.calculatePnl():.2f}", True),
+                (8, f"{position.calculateRoi():.2f}%", True)
+            ]
+
+            for col, value, isColorized in items:
+                self.table.setItem(row, col, self.createItem(value, isColorized))
 
     def onClosePosition(self, row: int) -> None:
         position = self.rowPositions[row]
