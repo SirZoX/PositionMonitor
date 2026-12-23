@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from PyQt6.QtWidgets import QMainWindow, QTableWidget, QTableWidgetItem, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QPushButton, QTextEdit, QPlainTextEdit, QDialog, QLineEdit, QMessageBox, QHeaderView, QAbstractItemView
+from PyQt6.QtWidgets import QMainWindow, QTableWidget, QTableWidgetItem, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QPushButton, QTextEdit, QPlainTextEdit, QDialog, QLineEdit, QMessageBox, QHeaderView, QAbstractItemView, QSplitter
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from mods import alarms
@@ -131,10 +131,16 @@ class PositionMonitorWindow(QMainWindow):
         self.rawText.setReadOnly(True)
         self.rawText.setMaximumBlockCount(self.RAW_MAX_LINES)
         self.rawText.setStyleSheet("background-color: #1a1a1a; color: #e0e0e0; font-family: Courier; font-size: 9pt; border: none;")
-        logsLayout = QHBoxLayout()
-        logsLayout.addWidget(self.logText, 1)
-        logsLayout.addWidget(self.rawText, 1)
-        layout.addLayout(logsLayout, 4)
+        logsSplitter = QSplitter(Qt.Orientation.Horizontal)
+        logsSplitter.setChildrenCollapsible(False)
+        logsSplitter.setHandleWidth(6)
+        logsSplitter.addWidget(self.logText)
+        logsSplitter.addWidget(self.rawText)
+        logsSplitter.setStretchFactor(0, 2)
+        logsSplitter.setStretchFactor(1, 3)
+        # Initial split 40% log / 60% websocket; Qt scales these proportionally to the real width
+        logsSplitter.setSizes([400, 600])
+        layout.addWidget(logsSplitter, 4)
         centralWidget.setLayout(layout)
         self.logSignal.connect(self.addLog)
         self.errorSignal.connect(self.onError)
