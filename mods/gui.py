@@ -1,10 +1,11 @@
 from datetime import datetime
 
-from PyQt6.QtWidgets import QMainWindow, QTableWidget, QTableWidgetItem, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QPushButton, QTextEdit, QDialog, QLineEdit, QMessageBox, QHeaderView, QAbstractItemView
+from PyQt6.QtWidgets import QMainWindow, QTableWidget, QTableWidgetItem, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QPushButton, QTextEdit, QPlainTextEdit, QDialog, QLineEdit, QMessageBox, QHeaderView, QAbstractItemView
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from mods import alarms
 from mods import logger
+from mods import websocket
 from mods.history import HISTORY_LIMIT
 
 
@@ -70,8 +71,10 @@ class AlarmDialog(QDialog):
 class PositionMonitorWindow(QMainWindow):
     WINDOW_WIDTH = 1400
     WINDOW_HEIGHT = 950
+    RAW_MAX_LINES = 1000
     HISTORY_ROW_HEIGHT = 22
     logSignal = pyqtSignal(str)
+    rawSignal = pyqtSignal(str)
     errorSignal = pyqtSignal(str)
 
     def __init__(self, account):
@@ -122,11 +125,21 @@ class PositionMonitorWindow(QMainWindow):
         self.logText = QTextEdit()
         self.logText.setReadOnly(True)
         self.logText.setStyleSheet("background-color: #1a1a1a; color: #e0e0e0; font-family: Courier; font-size: 9pt; border: none;")
-        layout.addWidget(self.logText, 4)
+        # Websocket traffic is constant, so the raw panel keeps only the latest lines
+        self.rawText = QPlainTextEdit()
+        self.rawText.setReadOnly(True)
+        self.rawText.setMaximumBlockCount(self.RAW_MAX_LINES)
+        self.rawText.setStyleSheet("background-color: #1a1a1a; color: #e0e0e0; font-family: Courier; font-size: 9pt; border: none;")
+        logsLayout = QHBoxLayout()
+        logsLayout.addWidget(self.logText, 1)
+        logsLayout.addWidget(self.rawText, 1)
+        layout.addLayout(logsLayout, 4)
         centralWidget.setLayout(layout)
         self.logSignal.connect(self.addLog)
         self.errorSignal.connect(self.onError)
         logger.setLogCallback(self.logSignal.emit)
+        self.rawSignal.connect(self.addRaw)
+        websocket.setRawCallback(self.rawSignal.emit)
         self.timer = QTimer()
         self.timer.timeout.connect(self.updateTable)
         self.timer.start(1000)
@@ -367,6 +380,11 @@ class PositionMonitorWindow(QMainWindow):
     def addLog(self, message: str) -> None:
         self.logText.append(message)
         scrollBar = self.logText.verticalScrollBar()
+        scrollBar.setValue(scrollBar.maximum())
+
+    def addRaw(self, message: str) -> None:
+        self.rawText.appendPlainText(message)
+        scrollBar = self.rawText.verticalScrollBar()
         scrollBar.setValue(scrollBar.maximum())
 
     def closeEvent(self, event) -> None:

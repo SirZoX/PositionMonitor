@@ -2,6 +2,7 @@ import gzip
 import json
 import threading
 import time
+from datetime import datetime
 
 from websocket import WebSocketApp
 from mods import logger
@@ -9,6 +10,18 @@ from mods import logger
 
 PRIVATE_WATCHDOG_SECONDS = 10
 PRIVATE_STALE_SECONDS = 30
+
+_rawCallback = None
+
+
+def setRawCallback(callback) -> None:
+    global _rawCallback
+    _rawCallback = callback
+
+
+def emitRaw(source: str, text: str) -> None:
+    if _rawCallback is not None:
+        _rawCallback(f"{datetime.now().strftime('[%H:%M:%S]')} {source} {text}")
 
 
 def decodePayload(message) -> str:
@@ -116,6 +129,7 @@ class PublicWebSocket:
     def onMessage(self, ws, message) -> None:
 
         text = decodePayload(message)
+        emitRaw("PUB", text)
 
         if text == "Ping":
             ws.send("Pong")
@@ -224,6 +238,7 @@ class PrivateWebSocket:
     def onMessage(self, ws, message) -> None:
         self.lastMessageAt = time.time()
         text = decodePayload(message)
+        emitRaw("PRIV", text)
         if text == "Ping":
             ws.send("Pong")
             return
