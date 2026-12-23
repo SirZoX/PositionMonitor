@@ -7,8 +7,8 @@ from websocket import WebSocketApp
 from mods import logger
 
 
-PRIVATE_HEARTBEAT_SECONDS = 30
-PRIVATE_STALE_SECONDS = 90
+PRIVATE_WATCHDOG_SECONDS = 10
+PRIVATE_STALE_SECONDS = 30
 
 
 def decodePayload(message) -> str:
@@ -153,27 +153,17 @@ class PrivateWebSocket:
     def start(self) -> None:
         self.running = True
         threading.Thread(target=self.run, daemon=True).start()
-        threading.Thread(target=self.heartbeat, daemon=True).start()
+        threading.Thread(target=self.watchdog, daemon=True).start()
 
 
-    def heartbeat(self) -> None:
-        # BingX never pings the private stream and drops it after ~10 idle minutes, so the client pings it.
+    def watchdog(self) -> None:
         while self.running:
-            time.sleep(PRIVATE_HEARTBEAT_SECONDS)
+            time.sleep(PRIVATE_WATCHDOG_SECONDS)
 
-            if not self.connected or self.ws is None:
-                continue
-
-            if not self.isHealthy():
-                # BingX answers every Ping, so silence means a dead link: force a reconnect
+            if self.connected and self.ws is not None and not self.isHealthy():
+                # The swap stream pings every 5s, so silence means a dead link: force a reconnect
                 logger.error("Private websocket stale, reconnecting.")
                 self.ws.close()
-                continue
-
-            try:
-                self.ws.send("Ping")
-            except Exception:
-                pass
 
 
     def isHealthy(self, now: float | None = None) -> bool:

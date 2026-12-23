@@ -101,6 +101,12 @@ def sendRequest(method: str, endpoint: str, params: dict | None = None) -> dict:
         _block(response.status_code, retryAfter)
 
     response.raise_for_status()
+
+    if not response.text:
+        # Some endpoints, like the listenKey keep-alive, answer 200 with an empty body
+        consecutiveLimits = 0
+        return {}
+
     payload = response.json()
 
     if not isinstance(payload, dict):

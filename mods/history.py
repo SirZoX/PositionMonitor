@@ -15,9 +15,13 @@ CLOSE_RETRY_ATTEMPTS = 10
 CLOSE_MATCH_WINDOW_MS = 5 * 60 * 1000
 NOTIFIED_FILE = "notified.json"
 NOTIFIED_KEEP = 100
+HISTORY_REQUEST_SPACING_SECONDS = 0.25
 
 _notifiedIds = None
 _notifyLock = threading.Lock()
+_pendingCloses = []
+_pendingLock = threading.Lock()
+_resolverRunning = False
 
 
 def _queryWindow() -> tuple:
@@ -42,44 +46,96 @@ def loadRecent(account) -> None:
 
     closedPositions = []
 
-    for symbol, latestTime in sorted(latestBySymbol.items(), key=lambda entry: entry[1], reverse=True):
+    for index, (symbol, latestTime) in enumerate(sorted(latestBySymbol.items(), key=lambda entry: entry[1], reverse=True)):
         if len(closedPositions) >= HISTORY_LIMIT and latestTime < closedPositions[-1].closeTime:
             break
 
-        closedPositions = _mergeRecent(closedPositions, api.getPositionHistory(symbol, startTime, endTime))
+        if index:
+            # One request per symbol: space them out instead of firing a burst
+            time.sleep(HISTORY_REQUEST_SPACING_SECONDS)
+
+        try:
+            fetched = api.getPositionHistory(symbol, startTime, endTime)
+        except api.RateLimitError:
+            logger.error("Closed positions history incomplete: BingX rate limit reached.")
+            break
+
+        closedPositions = _mergeRecent(closedPositions, fetched)
 
     account.closedPositions = closedPositions
 
 
 def onPositionClosed(account, position) -> None:
-    detectedAt = int(time.time() * 1000)
-    threading.Thread(target=_resolveClose, args=(account, position, detectedAt), daemon=True).start()
-
-
-def _resolveClose(account, position, detectedAt: int) -> None:
+    global _resolverRunning
     knownIds = {closedPosition.positionId for closedPosition in account.closedPositions}
 
-    for _ in range(CLOSE_RETRY_ATTEMPTS):
-        time.sleep(CLOSE_RETRY_SECONDS)
+    with _pendingLock:
+        _pendingCloses.append({"position": position, "detectedAt": int(time.time() * 1000), "knownIds": knownIds, "attempts": 0})
 
-        try:
-            startTime, endTime = _queryWindow()
-            fetched = api.getPositionHistory(position.symbol, startTime, endTime)
-        except Exception as exception:
-            logger.error(f"Unable to read position history: {exception}")
-            continue
-
-        closedPosition = next((
-            item for item in fetched
-            if item.side == position.side and item.positionId not in knownIds and item.closeTime >= detectedAt - CLOSE_MATCH_WINDOW_MS
-        ), None)
-
-        if closedPosition is not None:
-            account.closedPositions = _mergeRecent(account.closedPositions, fetched)
-            _notifyClose(closedPosition)
+        if _resolverRunning:
             return
 
-    logger.error(f"Closed position not found in history: {position.symbol} {position.side}")
+        _resolverRunning = True
+
+    threading.Thread(target=_resolvePending, args=(account,), daemon=True).start()
+
+
+def _resolvePending(account) -> None:
+    # A single resolver polls each symbol once per round, however many of its positions closed together
+    global _resolverRunning
+
+    while True:
+        time.sleep(CLOSE_RETRY_SECONDS)
+
+        with _pendingLock:
+            if not _pendingCloses:
+                _resolverRunning = False
+                return
+
+            symbols = sorted({item["position"].symbol for item in _pendingCloses})
+
+        for symbol in symbols:
+            try:
+                startTime, endTime = _queryWindow()
+                fetched = api.getPositionHistory(symbol, startTime, endTime)
+            except api.RateLimitError as exception:
+                # Waiting out the limit does not use up any attempt
+                time.sleep(max(exception.retryAfter, api.remainingBlock()))
+                break
+            except Exception as exception:
+                logger.error(f"Unable to read position history: {exception}")
+                fetched = None
+
+            _matchPending(account, symbol, fetched)
+
+
+def _matchPending(account, symbol: str, fetched: list | None) -> None:
+    matched = []
+
+    with _pendingLock:
+        for item in [item for item in _pendingCloses if item["position"].symbol == symbol]:
+            item["attempts"] += 1
+            position = item["position"]
+            closedPosition = next((
+                closed for closed in fetched or []
+                if closed.side == position.side
+                and closed.positionId not in item["knownIds"]
+                and closed.positionId not in {other.positionId for other in matched}
+                and closed.closeTime >= item["detectedAt"] - CLOSE_MATCH_WINDOW_MS
+            ), None)
+
+            if closedPosition is not None:
+                matched.append(closedPosition)
+                _pendingCloses.remove(item)
+            elif item["attempts"] >= CLOSE_RETRY_ATTEMPTS:
+                logger.error(f"Closed position not found in history: {position.symbol} {position.side}")
+                _pendingCloses.remove(item)
+
+    if matched:
+        account.closedPositions = _mergeRecent(account.closedPositions, fetched)
+
+    for closedPosition in matched:
+        _notifyClose(closedPosition)
 
 
 def notifyPending(account) -> None:
