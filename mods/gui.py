@@ -1,9 +1,11 @@
+import threading
 from datetime import datetime
 
 from PyQt6.QtWidgets import QMainWindow, QTableWidget, QTableWidgetItem, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QPushButton, QTextEdit, QPlainTextEdit, QDialog, QLineEdit, QMessageBox, QHeaderView, QAbstractItemView, QSplitter
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from mods import alarms
+from mods import api
 from mods import logger
 from mods import websocket
 from mods.history import HISTORY_LIMIT
@@ -393,6 +395,15 @@ class PositionMonitorWindow(QMainWindow):
     def onClosePosition(self, row: int) -> None:
         position = self.rowPositions[row]
         logger.info(f"Close position: {position.symbol} {position.side}")
+        # REST call off the GUI thread; the private websocket refreshes the table once it closes
+        threading.Thread(target=self.closePosition, args=(position,), daemon=True).start()
+
+    def closePosition(self, position) -> None:
+        try:
+            api.closePosition(position.positionId)
+            logger.info(f"Position closed: {position.symbol} {position.side}")
+        except Exception as exception:
+            logger.error(f"Unable to close {position.symbol} {position.side}: {exception}")
 
     def onOpenAlarms(self, row: int) -> None:
         position = self.rowPositions[row]

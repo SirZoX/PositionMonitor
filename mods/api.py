@@ -135,6 +135,7 @@ def getPositions() -> list:
             continue
 
         position = Position()
+        position.positionId = str(item.get("positionId", ""))
         position.symbol = item.get("symbol", "")
         position.side = item.get("positionSide", "").upper()
         position.quantity = quantity
@@ -148,6 +149,11 @@ def getPositions() -> list:
         positions.append(position)
 
     return positions
+
+
+def closePosition(positionId: str) -> None:
+    # Closes the whole position at market; needs the 'Perpetual Futures Trading' permission on the API key
+    sendRequest("POST", "/openApi/swap/v1/trade/closePosition", {"positionId": positionId})
 
 
 def getOrders() -> list:

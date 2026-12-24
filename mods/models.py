@@ -25,6 +25,7 @@ class Order:
 @dataclass
 class Position:
 
+    positionId: str = ""
     symbol: str = ""
     side: str = ""
     quantity: float = 0.0
