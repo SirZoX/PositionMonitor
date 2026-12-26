@@ -1,6 +1,7 @@
 config.json
 alarms.json
 notified.json
+balance.json*
 __pycache__/
 *.pyc
 *.pyo

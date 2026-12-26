@@ -189,6 +189,16 @@ def getRealizedPnl(startTime: int, endTime: int) -> list:
     return payload.get("data") or []
 
 
+def getIncome(startTime: int, endTime: int) -> list:
+    # Every movement of the balance: realized PnL, fees, funding, liquidations and transfers
+    payload = sendRequest("GET", "/openApi/swap/v2/user/income", {
+        "startTime": startTime,
+        "endTime": endTime,
+        "limit": 1000
+    })
+    return payload.get("data") or []
+
+
 def getPositionHistory(symbol: str, startTime: int, endTime: int) -> list:
     # v2 is updated as soon as the position closes; v1 lags up to an hour behind
     payload = sendRequest("GET", "/openApi/swap/v2/trade/positionHistory", {

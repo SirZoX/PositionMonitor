@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Callable, Optional
 
 
@@ -99,6 +100,42 @@ class ClosedPosition:
 
 
 @dataclass
+class BalanceHistory:
+    # None until the first sync with BingX anchors it to the real wallet balance
+    startBalance: Optional[float] = None
+    movements: list = field(default_factory=list)
+
+    def balancePoints(self) -> list:
+        if self.startBalance is None:
+            return []
+
+        balance = self.startBalance
+        balanceByTime = {}
+
+        # A close and its fee share the same time: keep only the balance after both
+        for movement in self.movements:
+            balance += movement["income"]
+            balanceByTime[movement["time"]] = balance
+
+        return list(balanceByTime.items())
+
+
+    def dailyChanges(self) -> list:
+        # Only finished days: each one holds its final result, right before the 00:00 reset
+        today = date.today()
+        changeByDay = {}
+
+        for movement in self.movements:
+            day = datetime.fromtimestamp(movement["time"] / 1000).date()
+
+            # Deposits and withdrawals move the balance but are not a result
+            if day < today and movement["type"] != "TRANSFER":
+                changeByDay[day] = changeByDay.get(day, 0.0) + movement["income"]
+
+        return list(changeByDay.items())
+
+
+@dataclass
 class Ticker:
     symbol: str = ""
     bid: float = 0.0
@@ -112,6 +149,7 @@ class Account:
     tickers: dict = field(default_factory=dict)
     balances: list = field(default_factory=list)
     closedPositions: list = field(default_factory=list)
+    balanceHistory: BalanceHistory = field(default_factory=BalanceHistory)
     openOrders: list = field(default_factory=list)
     onPositionRemoved: Optional[Callable[[Position], None]] = None
 

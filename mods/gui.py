@@ -1,5 +1,5 @@
 import threading
-from datetime import datetime
+from datetime import date, datetime
 
 from PyQt6.QtWidgets import QMainWindow, QTableWidget, QTableWidgetItem, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QPushButton, QTextEdit, QPlainTextEdit, QDialog, QLineEdit, QMessageBox, QHeaderView, QAbstractItemView, QSplitter
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
@@ -8,6 +8,7 @@ from mods import alarms
 from mods import api
 from mods import logger
 from mods import websocket
+from mods.charts import BalanceCharts
 from mods.history import HISTORY_LIMIT
 
 
@@ -124,7 +125,13 @@ class PositionMonitorWindow(QMainWindow):
         layout.addWidget(self.table, 6)
         self.renderedClosedPositions = None
         self.historyTable = self.createHistoryTable()
-        layout.addWidget(self.historyTable)
+        self.renderedBalance = None
+        self.balanceCharts = BalanceCharts()
+        self.balanceCharts.setFixedHeight(self.historyTable.height())
+        historyLayout = QHBoxLayout()
+        historyLayout.addWidget(self.historyTable, 1)
+        historyLayout.addWidget(self.balanceCharts, 1)
+        layout.addLayout(historyLayout)
         self.logText = QTextEdit()
         self.logText.setReadOnly(True)
         self.logText.setStyleSheet("background-color: #1a1a1a; color: #e0e0e0; font-family: Courier; font-size: 9pt; border: none;")
@@ -212,6 +219,7 @@ class PositionMonitorWindow(QMainWindow):
         historyTable.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         historyTable.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         historyTable.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        historyTable.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         historyTable.verticalHeader().setVisible(False)
         historyTable.verticalHeader().setMinimumSectionSize(self.HISTORY_ROW_HEIGHT)
         historyTable.verticalHeader().setDefaultSectionSize(self.HISTORY_ROW_HEIGHT)
@@ -263,6 +271,16 @@ class PositionMonitorWindow(QMainWindow):
 
             for col, (value, isColorized) in enumerate(items):
                 self.historyTable.setItem(row, col, self.createItem(value, isColorized))
+
+    def updateBalanceCharts(self) -> None:
+        # The date is part of the state so the day that just finished appears at 00:00
+        history, today = self.account.balanceHistory, date.today()
+
+        if self.renderedBalance is not None and self.renderedBalance[0] is history and self.renderedBalance[1] == today:
+            return
+
+        self.renderedBalance = (history, today)
+        self.balanceCharts.render(history)
 
     def updateDailyPnl(self) -> None:
         midnightMs = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000
@@ -356,6 +374,7 @@ class PositionMonitorWindow(QMainWindow):
 
         self.updateHistoryTable()
         self.updateDailyPnl()
+        self.updateBalanceCharts()
         self.statusLabel.setText("Last update: just now")
 
 
