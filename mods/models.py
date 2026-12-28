@@ -42,7 +42,7 @@ class Position:
     takeProfitOrders: list = field(default_factory=list)
     stopLossOrders: list = field(default_factory=list)
     contractSize: float = 1.0
-    closeFeeRate: float = 0.0
+    feeRate: float = 0.0
     lastUpdate: int = 0
 
     def positionKey(self) -> str:
@@ -54,18 +54,19 @@ class Position:
         closePrice = self.bid if self.side == "LONG" else self.ask
 
         if closePrice <= 0:
-            return self.unrealizedPnl - self.closeFeeAt(self.markPrice)
+            return self.unrealizedPnl - self.feesAt(self.markPrice)
 
         return self.pnlAt(closePrice)
 
 
     def pnlAt(self, price: float) -> float:
         direction = 1 if self.side == "LONG" else -1
-        return (price - self.entryPrice) * self.quantity * direction - self.closeFeeAt(price)
+        return (price - self.entryPrice) * self.quantity * direction - self.feesAt(price)
 
 
-    def closeFeeAt(self, price: float) -> float:
-        return price * self.quantity * self.closeFeeRate
+    def feesAt(self, price: float) -> float:
+        # Opening fee already paid plus the one for closing at that price
+        return (self.entryPrice + price) * self.quantity * self.feeRate
 
 
     def investment(self) -> float:

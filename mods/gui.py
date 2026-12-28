@@ -113,7 +113,7 @@ class PositionMonitorWindow(QMainWindow):
             "Entry",
             "Bid",
             "Ask",
-            "PnL",
+            "PnL fee incl.",
             "ROI",
             "TP",
             "SL",

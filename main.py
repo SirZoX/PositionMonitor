@@ -44,15 +44,15 @@ def buildContractSizes(exchangeInfo: dict) -> dict:
     return contractSizes
 
 
-def buildCloseFeeRates(exchangeInfo: dict) -> dict:
-    # Closing at market, by hand or through TP/SL, pays the taker fee
+def buildFeeRates(exchangeInfo: dict) -> dict:
+    # Orders filled at market, TP/SL included, pay the taker fee
     return {symbol: float(item.get("takerFeeRate") or 0) for symbol, item in exchangeInfo.items()}
 
 
-def applyContractInfo(positions: list, contractSizes: dict, closeFeeRates: dict) -> None:
+def applyContractInfo(positions: list, contractSizes: dict, feeRates: dict) -> None:
     for position in positions:
         position.contractSize = contractSizes.get(position.symbol, 1.0)
-        position.closeFeeRate = closeFeeRates.get(position.symbol, 0.0)
+        position.feeRate = feeRates.get(position.symbol, 0.0)
 
 
 def onPositionRemoved(account: Account, position) -> None:
@@ -85,7 +85,7 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
         logger.info("Connecting to BingX...")
         exchangeInfo = api.getExchangeInfo()
         contractSizes = buildContractSizes(exchangeInfo)
-        closeFeeRates = buildCloseFeeRates(exchangeInfo)
+        feeRates = buildFeeRates(exchangeInfo)
         listenKey = api.createListenKey()
     except Exception as exception:
         logger.error(f"Startup failed: {exception}")
@@ -105,7 +105,7 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
 
     def refreshPositions() -> None:
         freshPositions = api.getPositions()
-        applyContractInfo(freshPositions, contractSizes, closeFeeRates)
+        applyContractInfo(freshPositions, contractSizes, feeRates)
         with accountLock:
             account.setPositions(freshPositions)
         publicWebsocket.updateSubscriptions(account.getSymbols())
@@ -142,7 +142,7 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
     try:
         initialLoadStarted.set()
         positions = api.getPositions()
-        applyContractInfo(positions, contractSizes, closeFeeRates)
+        applyContractInfo(positions, contractSizes, feeRates)
         account.setPositions(positions)
         account.setOrders(api.getOrders())
         account.balances = api.getBalance()
