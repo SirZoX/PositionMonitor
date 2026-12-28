@@ -44,9 +44,15 @@ def buildContractSizes(exchangeInfo: dict) -> dict:
     return contractSizes
 
 
-def applyContractSizes(positions: list, contractSizes: dict) -> None:
+def buildCloseFeeRates(exchangeInfo: dict) -> dict:
+    # Closing at market, by hand or through TP/SL, pays the taker fee
+    return {symbol: float(item.get("takerFeeRate") or 0) for symbol, item in exchangeInfo.items()}
+
+
+def applyContractInfo(positions: list, contractSizes: dict, closeFeeRates: dict) -> None:
     for position in positions:
         position.contractSize = contractSizes.get(position.symbol, 1.0)
+        position.closeFeeRate = closeFeeRates.get(position.symbol, 0.0)
 
 
 def onPositionRemoved(account: Account, position) -> None:
@@ -79,6 +85,7 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
         logger.info("Connecting to BingX...")
         exchangeInfo = api.getExchangeInfo()
         contractSizes = buildContractSizes(exchangeInfo)
+        closeFeeRates = buildCloseFeeRates(exchangeInfo)
         listenKey = api.createListenKey()
     except Exception as exception:
         logger.error(f"Startup failed: {exception}")
@@ -98,7 +105,7 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
 
     def refreshPositions() -> None:
         freshPositions = api.getPositions()
-        applyContractSizes(freshPositions, contractSizes)
+        applyContractInfo(freshPositions, contractSizes, closeFeeRates)
         with accountLock:
             account.setPositions(freshPositions)
         publicWebsocket.updateSubscriptions(account.getSymbols())
@@ -135,7 +142,7 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
     try:
         initialLoadStarted.set()
         positions = api.getPositions()
-        applyContractSizes(positions, contractSizes)
+        applyContractInfo(positions, contractSizes, closeFeeRates)
         account.setPositions(positions)
         account.setOrders(api.getOrders())
         account.balances = api.getBalance()
