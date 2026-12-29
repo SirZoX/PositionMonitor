@@ -50,8 +50,9 @@ def prune(openPositions: list) -> None:
             del _alarms[positionId]
     if closedIds:
         saveAlarms()
-    for positionId in closedIds:
-        _lastPrices.pop(positionId, None)
+    for positionId in list(_lastPrices):
+        if positionId not in openIds:
+            _lastPrices.pop(positionId, None)
 
 def startWorker() -> None:
     thread = threading.Thread(target=_workerLoop, daemon=True)
@@ -72,12 +73,11 @@ def _isPositive(position, alarmPrice: float) -> bool:
 
 def checkAlarms(position, currentPrice: float) -> None:
     positionId = position.positionId
-    prices = getAlarms(positionId)
-    if not prices:
-        return
+    # Kept up to date even without alarms, so a new one is never compared with an old price
     lastPrice = _lastPrices.get(positionId)
     _lastPrices[positionId] = currentPrice
-    if lastPrice is None:
+    prices = getAlarms(positionId)
+    if not prices or lastPrice is None:
         return
     triggeredPrices = [
         price for price in prices
