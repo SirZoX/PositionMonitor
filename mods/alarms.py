@@ -29,26 +29,29 @@ def saveAlarms() -> None:
     with open(ALARMS_FILE, "w", encoding="utf-8") as file:
         json.dump(data, file, indent=2)
 
-def getAlarms(positionKey: str) -> list:
+def getAlarms(positionId: str) -> list:
     with _lock:
-        return list(_alarms.get(positionKey, []))
+        return list(_alarms.get(positionId, []))
 
-def setAlarms(positionKey: str, prices: list) -> None:
+def setAlarms(positionId: str, prices: list) -> None:
     with _lock:
         if prices:
-            _alarms[positionKey] = prices
-        elif positionKey in _alarms:
-            del _alarms[positionKey]
+            _alarms[positionId] = prices
+        elif positionId in _alarms:
+            del _alarms[positionId]
     saveAlarms()
 
-def removePosition(positionKey: str) -> None:
+def prune(openPositions: list) -> None:
+    # Alarms belong to one single position: once it is closed they go with it, even if the app was not running
+    openIds = {position.positionId for position in openPositions}
     with _lock:
-        existed = positionKey in _alarms
-        if existed:
-            del _alarms[positionKey]
-    if existed:
+        closedIds = [positionId for positionId in _alarms if positionId not in openIds]
+        for positionId in closedIds:
+            del _alarms[positionId]
+    if closedIds:
         saveAlarms()
-    _lastPrices.pop(positionKey, None)
+    for positionId in closedIds:
+        _lastPrices.pop(positionId, None)
 
 def startWorker() -> None:
     thread = threading.Thread(target=_workerLoop, daemon=True)
@@ -68,12 +71,12 @@ def _isPositive(position, alarmPrice: float) -> bool:
     return alarmPrice <= position.entryPrice
 
 def checkAlarms(position, currentPrice: float) -> None:
-    positionKey = position.positionKey()
-    prices = getAlarms(positionKey)
+    positionId = position.positionId
+    prices = getAlarms(positionId)
     if not prices:
         return
-    lastPrice = _lastPrices.get(positionKey)
-    _lastPrices[positionKey] = currentPrice
+    lastPrice = _lastPrices.get(positionId)
+    _lastPrices[positionId] = currentPrice
     if lastPrice is None:
         return
     triggeredPrices = [
@@ -85,7 +88,7 @@ def checkAlarms(position, currentPrice: float) -> None:
     for price in triggeredPrices:
         _notifyAlarm(position, price, currentPrice)
     remainingPrices = [price for price in prices if price not in triggeredPrices]
-    setAlarms(positionKey, remainingPrices)
+    setAlarms(positionId, remainingPrices)
 
 def _notifyAlarm(position, alarmPrice: float, currentPrice: float) -> None:
     isPositive = _isPositive(position, alarmPrice)

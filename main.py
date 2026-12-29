@@ -56,11 +56,6 @@ def applyContractInfo(positions: list, contractSizes: dict, feeRates: dict) -> N
         position.feeRate = feeRates.get(position.symbol, 0.0)
 
 
-def onPositionRemoved(account: Account, position) -> None:
-    alarms.removePosition(position.positionKey())
-    history.onPositionClosed(account, position)
-
-
 def runBackend(account: Account, window: PositionMonitorWindow) -> None:
     for loadLocal in (balance.load, greentime.load, history.load):
         try:
@@ -110,6 +105,7 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
         applyContractInfo(freshPositions, contractSizes, feeRates)
         with accountLock:
             account.setPositions(freshPositions)
+        alarms.prune(freshPositions)
         publicWebsocket.updateSubscriptions(account.getSymbols())
 
     def refreshOrders() -> None:
@@ -146,6 +142,7 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
         positions = api.getPositions()
         applyContractInfo(positions, contractSizes, feeRates)
         account.setPositions(positions)
+        alarms.prune(positions)
         account.setOrders(api.getOrders())
         account.balances = api.getBalance()
     except Exception as exception:
@@ -202,7 +199,7 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
 def main() -> None:
     app = QApplication(sys.argv)
     account = Account()
-    account.onPositionRemoved = lambda position: onPositionRemoved(account, position)
+    account.onPositionRemoved = lambda position: history.onPositionClosed(account, position)
     window = PositionMonitorWindow(account)
     window.show()
     backendThread = threading.Thread(target=runBackend, args=(account, window), daemon=True)

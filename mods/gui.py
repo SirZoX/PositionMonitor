@@ -14,11 +14,11 @@ from mods.history import RECENT_LIMIT
 
 
 class AlarmDialog(QDialog):
-    def __init__(self, positionKey: str, symbol: str, side: str, parent=None):
+    def __init__(self, position, parent=None):
         super().__init__(parent)
-        self.positionKey = positionKey
+        self.position = position
         self.lineEdits = []
-        self.setWindowTitle(f"Price Alarms - {symbol} {side}")
+        self.setWindowTitle(f"Price Alarms - {position.symbol} {position.side}")
         self.setFixedWidth(320)
         self.setStyleSheet("""
             QDialog { background-color: #252525; }
@@ -27,7 +27,7 @@ class AlarmDialog(QDialog):
         """)
         self.mainLayout = QVBoxLayout()
         self.rowsLayout = QVBoxLayout()
-        existingAlarms = alarms.getAlarms(positionKey)
+        existingAlarms = alarms.getAlarms(position.positionId)
         if existingAlarms:
             for price in existingAlarms:
                 self.addRow(str(price))
@@ -67,8 +67,8 @@ class AlarmDialog(QDialog):
                     prices.append(float(text))
                 except ValueError:
                     continue
-        alarms.setAlarms(self.positionKey, prices)
-        logger.info(f"Alarms saved for {self.positionKey}: {prices}")
+        alarms.setAlarms(self.position.positionId, prices)
+        logger.info(f"Alarms saved for {self.position.symbol} {self.position.side}: {prices}")
         self.accept()
 
 
@@ -469,7 +469,7 @@ class PositionMonitorWindow(QMainWindow):
 
     def onOpenAlarms(self, row: int) -> None:
         position = self.rowPositions[row]
-        dialog = AlarmDialog(position.positionKey(), position.symbol, position.side, self)
+        dialog = AlarmDialog(position, self)
         dialog.exec()
 
     def showError(self, message: str) -> None:
