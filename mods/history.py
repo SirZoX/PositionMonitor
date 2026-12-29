@@ -2,13 +2,20 @@ import json
 import os
 import threading
 import time
+from dataclasses import asdict
 
 from mods import api
 from mods import logger
+from mods import storage
 from mods import telegram
+from mods.models import ClosedPosition
 
 
-HISTORY_LIMIT = 15
+HISTORY_FILE = "history.json"
+RECENT_LIMIT = 15
+CLOSING_TYPES = ("REALIZED_PNL", "INSURANCE_CLEAR", "ADL")
+# The movement of a close and the closed position differ in up to one second
+CLOSE_TIME_MARGIN_MS = 5000
 HISTORY_WINDOW_MS = 89 * 24 * 3600 * 1000
 CLOSE_RETRY_SECONDS = 3
 CLOSE_RETRY_ATTEMPTS = 10
@@ -29,27 +36,41 @@ def _queryWindow() -> tuple:
     return now - HISTORY_WINDOW_MS, now
 
 
-def _mergeRecent(current: list, fetched: list) -> list:
-    byId = {closedPosition.positionId: closedPosition for closedPosition in current + fetched}
-    return sorted(byId.values(), key=lambda item: item.closeTime, reverse=True)[:HISTORY_LIMIT]
+def load(account) -> None:
+    account.closedPositions = storage.loadJson(HISTORY_FILE, lambda data: [ClosedPosition(**item) for item in data]) or []
 
 
-def loadRecent(account) -> None:
-    startTime, endTime = _queryWindow()
+def _store(account, fetched: list) -> None:
+    byId = {closedPosition.positionId: closedPosition for closedPosition in account.closedPositions + fetched}
+    account.closedPositions = sorted(byId.values(), key=lambda item: item.closeTime, reverse=True)
+
+    try:
+        storage.saveJson(HISTORY_FILE, [asdict(closedPosition) for closedPosition in account.closedPositions])
+    except OSError as exception:
+        logger.error(f"Unable to save {HISTORY_FILE}: {exception}")
+
+
+def _findOutdatedSymbols(account, startTime: int) -> list:
+    # Symbols whose last close in the local movements is not in the stored history yet, latest first
+    storedBySymbol = {}
     latestBySymbol = {}
 
-    for income in api.getRealizedPnl(startTime, endTime):
-        symbol = income.get("symbol", "")
-        incomeTime = int(income.get("time", 0))
-        if incomeTime > latestBySymbol.get(symbol, 0):
-            latestBySymbol[symbol] = incomeTime
+    for closedPosition in account.closedPositions:
+        storedBySymbol[closedPosition.symbol] = max(closedPosition.closeTime, storedBySymbol.get(closedPosition.symbol, 0))
 
-    closedPositions = []
+    for movement in account.balanceHistory.movements:
+        if movement["type"] in CLOSING_TYPES:
+            latestBySymbol[movement["symbol"]] = max(movement["time"], latestBySymbol.get(movement["symbol"], 0))
 
-    for index, (symbol, latestTime) in enumerate(sorted(latestBySymbol.items(), key=lambda entry: entry[1], reverse=True)):
-        if len(closedPositions) >= HISTORY_LIMIT and latestTime < closedPositions[-1].closeTime:
-            break
+    outdated = [symbol for symbol, latestTime in latestBySymbol.items() if latestTime > max(storedBySymbol.get(symbol, 0) + CLOSE_TIME_MARGIN_MS, startTime)]
+    return sorted(outdated, key=latestBySymbol.get, reverse=True)
 
+
+def sync(account) -> None:
+    """Adds to the local history the positions closed since the last time, asking BingX only for the symbols that need it."""
+    startTime, endTime = _queryWindow()
+
+    for index, symbol in enumerate(_findOutdatedSymbols(account, startTime)):
         if index:
             # One request per symbol: space them out instead of firing a burst
             time.sleep(HISTORY_REQUEST_SPACING_SECONDS)
@@ -60,9 +81,7 @@ def loadRecent(account) -> None:
             logger.error("Closed positions history incomplete: BingX rate limit reached.")
             break
 
-        closedPositions = _mergeRecent(closedPositions, fetched)
-
-    account.closedPositions = closedPositions
+        _store(account, fetched)
 
 
 def onPositionClosed(account, position) -> None:
@@ -132,7 +151,7 @@ def _matchPending(account, symbol: str, fetched: list | None) -> None:
                 _pendingCloses.remove(item)
 
     if matched:
-        account.closedPositions = _mergeRecent(account.closedPositions, fetched)
+        _store(account, fetched)
 
     for closedPosition in matched:
         _notifyClose(closedPosition)
@@ -140,7 +159,8 @@ def _matchPending(account, symbol: str, fetched: list | None) -> None:
 
 def notifyPending(account) -> None:
     isFirstRun = not os.path.exists(NOTIFIED_FILE)
-    claimed = _claimNotified(list(reversed(account.closedPositions)))
+    # Only the recent ones: notified.json forgets the oldest ids and they would be sent again
+    claimed = _claimNotified(list(reversed(account.closedPositions[:RECENT_LIMIT])))
 
     if isFirstRun or not claimed:
         return

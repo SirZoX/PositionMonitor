@@ -2,6 +2,8 @@ config.json
 alarms.json
 notified.json
 balance.json*
+history.json*
+greentime.json*
 __pycache__/
 *.pyc
 *.pyo

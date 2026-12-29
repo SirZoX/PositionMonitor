@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import QApplication
 from mods import alarms
 from mods import api
 from mods import balance
+from mods import greentime
 from mods import history
 from mods import logger
 from mods import sync
@@ -61,10 +62,11 @@ def onPositionRemoved(account: Account, position) -> None:
 
 
 def runBackend(account: Account, window: PositionMonitorWindow) -> None:
-    try:
-        balance.load(account)
-    except Exception as exception:
-        logger.error(f"Unable to read {balance.BALANCE_FILE}: {exception}")
+    for loadLocal in (balance.load, greentime.load, history.load):
+        try:
+            loadLocal(account)
+        except Exception as exception:
+            logger.error(f"Unable to load local data: {exception}")
 
     try:
         config = loadConfig()
@@ -158,7 +160,7 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
         logger.error(f"Unable to update the balance history: {exception}")
 
     try:
-        history.loadRecent(account)
+        history.sync(account)
         history.notifyPending(account)
     except Exception as exception:
         logger.error(f"Unable to load closed positions history: {exception}")
@@ -193,6 +195,7 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
                 logger.error(f"Unable to renew ListenKey: {exception}")
             lastListenKeyRenew = now
         fallbackPoller.tick(now)
+        greentime.sample(account)
         time.sleep(1)
 
 

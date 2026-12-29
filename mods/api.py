@@ -18,6 +18,7 @@ timeout = 10
 
 RATE_LIMIT_STATUSES = (418, 429)
 RATE_LIMIT_CODE = 100410
+HISTORY_PAGE_SIZE = 100
 DEFAULT_BLOCK_SECONDS = {418: 300, 429: 60, RATE_LIMIT_CODE: 60}
 MAX_BLOCK_SECONDS = 900
 
@@ -145,6 +146,7 @@ def getPositions() -> list:
         position.leverage = int(float(item.get("leverage", 1)))
         position.liquidationPrice = float(item.get("liquidationPrice", 0))
         position.unrealizedPnl = float(item.get("unrealizedProfit", 0))
+        position.openTime = int(item.get("createTime", 0))
         
         positions.append(position)
 
@@ -179,16 +181,6 @@ def getOrders() -> list:
     return orders
 
 
-def getRealizedPnl(startTime: int, endTime: int) -> list:
-    payload = sendRequest("GET", "/openApi/swap/v2/user/income", {
-        "incomeType": "REALIZED_PNL",
-        "startTime": startTime,
-        "endTime": endTime,
-        "limit": 1000
-    })
-    return payload.get("data") or []
-
-
 def getIncome(startTime: int, endTime: int) -> list:
     # Every movement of the balance: realized PnL, fees, funding, liquidations and transfers
     payload = sendRequest("GET", "/openApi/swap/v2/user/income", {
@@ -201,14 +193,29 @@ def getIncome(startTime: int, endTime: int) -> list:
 
 def getPositionHistory(symbol: str, startTime: int, endTime: int) -> list:
     # v2 is updated as soon as the position closes; v1 lags up to an hour behind
-    payload = sendRequest("GET", "/openApi/swap/v2/trade/positionHistory", {
-        "symbol": symbol,
-        "startTime": startTime,
-        "endTime": endTime
-    })
+    items = []
+    pageIndex = 0
+
+    # Newest first; a page that is not full is the last one
+    while True:
+        payload = sendRequest("GET", "/openApi/swap/v2/trade/positionHistory", {
+            "symbol": symbol,
+            "startTime": startTime,
+            "endTime": endTime,
+            "pageIndex": pageIndex,
+            "pageSize": HISTORY_PAGE_SIZE
+        })
+        page = payload.get("data") or []
+        items += page
+
+        if len(page) < HISTORY_PAGE_SIZE:
+            break
+
+        pageIndex += 1
+
     closedPositions = []
 
-    for item in payload.get("data") or []:
+    for item in items:
         closedPosition = ClosedPosition()
         closedPosition.positionId = str(item.get("positionId", ""))
         closedPosition.symbol = item.get("symbol", "")

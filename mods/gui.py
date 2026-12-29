@@ -1,15 +1,16 @@
 import threading
 from datetime import date, datetime
 
-from PyQt6.QtWidgets import QMainWindow, QTableWidget, QTableWidgetItem, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QPushButton, QTextEdit, QPlainTextEdit, QDialog, QLineEdit, QMessageBox, QHeaderView, QAbstractItemView, QSplitter
+from PyQt6.QtWidgets import QMainWindow, QTableWidget, QTableWidgetItem, QVBoxLayout, QHBoxLayout, QWidget, QLabel, QPushButton, QTextEdit, QPlainTextEdit, QDialog, QLineEdit, QMessageBox, QHeaderView, QAbstractItemView, QSplitter, QTabWidget
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont
 from mods import alarms
 from mods import api
+from mods import greentime
 from mods import logger
 from mods import websocket
 from mods.charts import BalanceCharts
-from mods.history import HISTORY_LIMIT
+from mods.history import RECENT_LIMIT
 
 
 class AlarmDialog(QDialog):
@@ -86,8 +87,10 @@ class PositionMonitorWindow(QMainWindow):
         self.account = account
         self.setWindowTitle("PosMon - Position Monitor")
         self.setGeometry(100, 50, self.WINDOW_WIDTH, self.WINDOW_HEIGHT)
-        centralWidget = QWidget()
-        self.setCentralWidget(centralWidget)
+        tabs = QTabWidget()
+        self.setCentralWidget(tabs)
+        monitorTab = QWidget()
+        tabs.addTab(monitorTab, "Monitor")
         layout = QVBoxLayout()
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
@@ -124,7 +127,18 @@ class PositionMonitorWindow(QMainWindow):
         self.applyTheme()
         layout.addWidget(self.table, 6)
         self.renderedClosedPositions = None
-        self.historyTable = self.createHistoryTable()
+        self.historyTable = self.createHistoryTable(["Closed", "Symbol", "Side", "Lev", "PnL", "ROI", "Duration"])
+        self.historyTable.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        headerHeight = self.historyTable.horizontalHeader().sizeHint().height()
+        self.historyTable.setFixedHeight(headerHeight + RECENT_LIMIT * self.HISTORY_ROW_HEIGHT + 4)
+        self.fullHistoryTable = self.createHistoryTable(["Closed", "Symbol", "Side", "Lev", "PnL", "ROI", "Duration", "Green / Red time"])
+        self.fullHistoryTable.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
+        historyTab = QWidget()
+        historyTabLayout = QVBoxLayout()
+        historyTabLayout.setContentsMargins(12, 12, 12, 12)
+        historyTabLayout.addWidget(self.fullHistoryTable)
+        historyTab.setLayout(historyTabLayout)
+        tabs.addTab(historyTab, "History")
         self.renderedBalance = None
         self.balanceCharts = BalanceCharts()
         self.balanceCharts.setFixedHeight(self.historyTable.height())
@@ -150,7 +164,7 @@ class PositionMonitorWindow(QMainWindow):
         # Initial split 40% log / 60% websocket; Qt scales these proportionally to the real width
         logsSplitter.setSizes([400, 600])
         layout.addWidget(logsSplitter, 4)
-        centralWidget.setLayout(layout)
+        monitorTab.setLayout(layout)
         self.logSignal.connect(self.addLog)
         self.errorSignal.connect(self.onError)
         logger.setLogCallback(self.logSignal.emit)
@@ -196,6 +210,21 @@ class PositionMonitorWindow(QMainWindow):
             QLabel {
                 color: #888888;
             }
+
+            QTabWidget::pane {
+                border: none;
+            }
+
+            QTabBar::tab {
+                background-color: #252525;
+                color: #888888;
+                padding: 6px 16px;
+            }
+
+            QTabBar::tab:selected {
+                background-color: #404040;
+                color: #ffffff;
+            }
         """
 
         self.setStyleSheet(darkStylesheet)
@@ -209,14 +238,13 @@ class PositionMonitorWindow(QMainWindow):
         cellFont.setPointSize(10)
         self.table.setFont(cellFont)
 
-    def createHistoryTable(self) -> QTableWidget:
+    def createHistoryTable(self, headers: list) -> QTableWidget:
         historyTable = QTableWidget()
-        historyTable.setColumnCount(7)
-        historyTable.setHorizontalHeaderLabels(["Closed", "Symbol", "Side", "Lev", "PnL", "ROI", "Duration"])
+        historyTable.setColumnCount(len(headers))
+        historyTable.setHorizontalHeaderLabels(headers)
         historyTable.setStyleSheet("QTableWidget::item { padding: 0px 4px; } QHeaderView::section { padding: 2px; }")
         historyTable.setAlternatingRowColors(True)
         historyTable.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        historyTable.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         historyTable.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         historyTable.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         historyTable.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -226,8 +254,6 @@ class PositionMonitorWindow(QMainWindow):
         cellFont = QFont()
         cellFont.setPointSize(10)
         historyTable.setFont(cellFont)
-        headerHeight = historyTable.horizontalHeader().sizeHint().height()
-        historyTable.setFixedHeight(headerHeight + HISTORY_LIMIT * self.HISTORY_ROW_HEIGHT + 4)
         return historyTable
 
     def createItem(self, value: str, isColorized: bool) -> QTableWidgetItem:
@@ -249,14 +275,18 @@ class PositionMonitorWindow(QMainWindow):
         item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         return item
 
-    def updateHistoryTable(self) -> None:
+    def updateHistoryTables(self) -> None:
         closedPositions = self.account.closedPositions
 
         if closedPositions is self.renderedClosedPositions:
             return
 
         self.renderedClosedPositions = closedPositions
-        self.historyTable.setRowCount(len(closedPositions))
+        self.fillHistoryTable(self.historyTable, closedPositions[:RECENT_LIMIT])
+        self.fillHistoryTable(self.fullHistoryTable, closedPositions)
+
+    def fillHistoryTable(self, historyTable: QTableWidget, closedPositions: list) -> None:
+        historyTable.setRowCount(len(closedPositions))
 
         for row, closedPosition in enumerate(closedPositions):
             items = [
@@ -266,11 +296,12 @@ class PositionMonitorWindow(QMainWindow):
                 (f"{closedPosition.leverage}X", False),
                 (f"{closedPosition.netProfit:.2f}", True),
                 (f"{closedPosition.calculateRoi():.2f}%", True),
-                (self.formatDuration(closedPosition.closeTime - closedPosition.openTime), False)
+                (self.formatDuration(closedPosition.closeTime - closedPosition.openTime), False),
+                (self.formatGreenTime(closedPosition), False)
             ]
 
-            for col, (value, isColorized) in enumerate(items):
-                self.historyTable.setItem(row, col, self.createItem(value, isColorized))
+            for col, (value, isColorized) in enumerate(items[:historyTable.columnCount()]):
+                historyTable.setItem(row, col, self.createItem(value, isColorized))
 
     def updateBalanceCharts(self) -> None:
         # The date is part of the state so the day that just finished appears at 00:00
@@ -288,6 +319,18 @@ class PositionMonitorWindow(QMainWindow):
         color = "#ff6b6b" if dailyPnl < 0 else "#51cf66"
         self.dailyPnlLabel.setText(f"Today PnL: {dailyPnl:+.2f} USDT")
         self.dailyPnlLabel.setStyleSheet(f"color: {color}; font-weight: bold;")
+
+    def formatGreenTime(self, closedPosition) -> str:
+        times = greentime.find(self.account, closedPosition)
+
+        if times is None:
+            return "-"
+
+        # Percentages over the whole life of the position: when they do not add up to 100, the app was closed the rest of the time
+        greenMs, redMs = times["greenMs"], times["redMs"]
+        totalMs = max(closedPosition.closeTime - closedPosition.openTime, greenMs + redMs, 1)
+        green, red = (f"{milliseconds // 1000}s" if milliseconds < 60000 else self.formatDuration(milliseconds) for milliseconds in (greenMs, redMs))
+        return f"{green} ({greenMs / totalMs:.0%}) / {red} ({redMs / totalMs:.0%})"
 
     def formatDuration(self, durationMs: int) -> str:
         totalMinutes = max(durationMs, 0) // 60000
@@ -372,7 +415,7 @@ class PositionMonitorWindow(QMainWindow):
         for row in range(self.table.rowCount()):
             self.table.setRowHeight(row, 32)
 
-        self.updateHistoryTable()
+        self.updateHistoryTables()
         self.updateDailyPnl()
         self.updateBalanceCharts()
         self.statusLabel.setText("Last update: just now")

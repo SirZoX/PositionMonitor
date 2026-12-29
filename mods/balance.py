@@ -1,9 +1,8 @@
-import json
-import os
 import time
 from datetime import datetime, timedelta
 
 from mods import api
+from mods import storage
 from mods.models import BalanceHistory
 
 
@@ -16,18 +15,10 @@ OVERLAP_MS = 24 * 3600 * 1000
 
 
 def load(account) -> None:
-    if not os.path.exists(BALANCE_FILE):
-        return
+    stored = storage.loadJson(BALANCE_FILE, lambda data: BalanceHistory(startBalance=data["startBalance"], movements=data["movements"]))
 
-    try:
-        with open(BALANCE_FILE, "r", encoding="utf-8") as file:
-            data = json.load(file)
-
-        account.balanceHistory = BalanceHistory(startBalance=data["startBalance"], movements=data["movements"])
-    except Exception:
-        # Set the unreadable file aside so the next sync does not overwrite it
-        os.replace(BALANCE_FILE, f"{BALANCE_FILE}.bad")
-        raise
+    if stored is not None:
+        account.balanceHistory = stored
 
 
 def sync(account, isAnchoring: bool = False) -> None:
@@ -46,7 +37,7 @@ def sync(account, isAnchoring: bool = False) -> None:
         return
 
     updated = BalanceHistory(startBalance=startBalance, movements=movements)
-    _save(updated)
+    storage.saveJson(BALANCE_FILE, {"startBalance": startBalance, "movements": movements})
     account.balanceHistory = updated
 
 
@@ -75,13 +66,3 @@ def _fetchMovements(startTime: int) -> list:
 
 def _walletBalance(account) -> float:
     return next(float(item["balance"]) for item in account.balances if item.get("asset") == ASSET)
-
-
-def _save(history: BalanceHistory) -> None:
-    # Written aside and swapped in, so an interrupted write never damages the stored history
-    temporaryFile = f"{BALANCE_FILE}.tmp"
-
-    with open(temporaryFile, "w", encoding="utf-8") as file:
-        json.dump({"startBalance": history.startBalance, "movements": history.movements}, file, indent=2)
-
-    os.replace(temporaryFile, BALANCE_FILE)

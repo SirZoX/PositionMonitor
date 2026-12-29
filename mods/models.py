@@ -44,6 +44,7 @@ class Position:
     contractSize: float = 1.0
     feeRate: float = 0.0
     lastUpdate: int = 0
+    openTime: int = 0
 
     def positionKey(self) -> str:
         return f"{self.symbol}_{self.side}"
@@ -156,6 +157,7 @@ class Account:
     balances: list = field(default_factory=list)
     closedPositions: list = field(default_factory=list)
     balanceHistory: BalanceHistory = field(default_factory=BalanceHistory)
+    greenTimes: dict = field(default_factory=dict)
     openOrders: list = field(default_factory=list)
     onPositionRemoved: Optional[Callable[[Position], None]] = None
 
