@@ -110,10 +110,17 @@ class PositionMonitorWindow(QMainWindow):
         self.balanceLabel.setStyleSheet("color: #e0e0e0;")
         self.dailyPnlLabel = QLabel()
         self.dailyPnlLabel.setFont(statusFont)
+        self.floatingPnlLabel = QLabel()
+        self.floatingPnlLabel.setFont(statusFont)
+        pnlLayout = QHBoxLayout()
+        pnlLayout.setSpacing(16)
+        pnlLayout.addStretch()
+        pnlLayout.addWidget(self.floatingPnlLabel)
+        pnlLayout.addWidget(self.dailyPnlLabel)
         balanceLayout = QVBoxLayout()
         balanceLayout.setSpacing(2)
         balanceLayout.addWidget(self.balanceLabel, alignment=Qt.AlignmentFlag.AlignRight)
-        balanceLayout.addWidget(self.dailyPnlLabel, alignment=Qt.AlignmentFlag.AlignRight)
+        balanceLayout.addLayout(pnlLayout)
         statusLayout = QHBoxLayout()
         statusLayout.addWidget(self.statusLabel)
         statusLayout.addStretch()
@@ -333,9 +340,16 @@ class PositionMonitorWindow(QMainWindow):
     def updateDailyPnl(self) -> None:
         midnightMs = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000
         dailyPnl = sum(closedPosition.netProfit for closedPosition in self.account.closedPositions if closedPosition.closeTime >= midnightMs)
-        color = "#ff6b6b" if dailyPnl < 0 else "#51cf66"
-        self.dailyPnlLabel.setText(f"Today PnL: {dailyPnl:+.2f} USDT")
-        self.dailyPnlLabel.setStyleSheet(f"color: {color}; font-weight: bold;")
+        self.showPnl(self.dailyPnlLabel, "Today PnL", dailyPnl)
+
+    def updateFloatingPnl(self) -> None:
+        floatingPnl = sum(position.calculatePnl() for position in list(self.account.positions.values()))
+        self.showPnl(self.floatingPnlLabel, "Flotante", floatingPnl)
+
+    def showPnl(self, label: QLabel, title: str, pnl: float) -> None:
+        color = "#ff6b6b" if pnl < 0 else "#51cf66"
+        label.setText(f"{title}: {pnl:+.2f} USDT")
+        label.setStyleSheet(f"color: {color}; font-weight: bold;")
 
     def createTimeBarItem(self, closedPosition) -> QTableWidgetItem:
         times = greentime.find(self.account, closedPosition)
@@ -435,6 +449,7 @@ class PositionMonitorWindow(QMainWindow):
 
         self.updateHistoryTables()
         self.updateDailyPnl()
+        self.updateFloatingPnl()
         self.updateBalanceCharts()
         self.statusLabel.setText("Last update: just now")
 
@@ -471,6 +486,8 @@ class PositionMonitorWindow(QMainWindow):
 
             for col, value, isColorized in items:
                 self.table.setItem(row, col, self.createItem(value, isColorized))
+
+        self.updateFloatingPnl()
 
     def onClosePosition(self, row: int) -> None:
         position = self.rowPositions[row]
