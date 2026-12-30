@@ -102,12 +102,22 @@ class PositionMonitorWindow(QMainWindow):
         statusFont.setPointSize(9)
         self.statusLabel.setFont(statusFont)
         self.statusLabel.setStyleSheet("color: #888888;")
+        self.balanceLabel = QLabel()
+        balanceFont = QFont()
+        balanceFont.setPointSize(18)
+        balanceFont.setBold(True)
+        self.balanceLabel.setFont(balanceFont)
+        self.balanceLabel.setStyleSheet("color: #e0e0e0;")
         self.dailyPnlLabel = QLabel()
         self.dailyPnlLabel.setFont(statusFont)
+        balanceLayout = QVBoxLayout()
+        balanceLayout.setSpacing(2)
+        balanceLayout.addWidget(self.balanceLabel, alignment=Qt.AlignmentFlag.AlignRight)
+        balanceLayout.addWidget(self.dailyPnlLabel, alignment=Qt.AlignmentFlag.AlignRight)
         statusLayout = QHBoxLayout()
         statusLayout.addWidget(self.statusLabel)
         statusLayout.addStretch()
-        statusLayout.addWidget(self.dailyPnlLabel)
+        statusLayout.addLayout(balanceLayout)
         layout.addLayout(statusLayout)
         self.table = QTableWidget()
         self.table.setColumnCount(12)
@@ -317,6 +327,8 @@ class PositionMonitorWindow(QMainWindow):
 
         self.renderedBalance = (history, today)
         self.balanceCharts.render(history)
+        balance = history.currentBalance()
+        self.balanceLabel.setText("Balance: -" if balance is None else f"Balance: {balance:.2f} USDT")
 
     def updateDailyPnl(self) -> None:
         midnightMs = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000

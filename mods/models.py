@@ -112,6 +112,13 @@ class BalanceHistory:
     startBalance: Optional[float] = None
     movements: list = field(default_factory=list)
 
+    def currentBalance(self) -> Optional[float]:
+        if self.startBalance is None:
+            return None
+
+        return self.startBalance + sum(movement["income"] for movement in self.movements)
+
+
     def balancePoints(self) -> list:
         if self.startBalance is None:
             return []
