@@ -14,6 +14,7 @@ LINE_COLOR = "#3b82f6"
 POSITIVE_COLOR = "#51cf66"
 NEGATIVE_COLOR = "#ff6b6b"
 BAR_WIDTH = 0.8
+CHART_DAYS = 60
 
 
 class DateAxis(pg.AxisItem):
@@ -97,13 +98,20 @@ class BalanceCharts(QWidget):
         self.setLayout(layout)
 
     def render(self, history: BalanceHistory) -> None:
-        self.renderBalance(history.balancePoints())
-        self.renderDaily(history.dailyChanges())
+        firstDay = date.today() - timedelta(days=CHART_DAYS)
+        self.renderBalance(history.balancePoints(), firstDay)
+        self.renderDaily([(day, change) for day, change in history.dailyChanges() if day >= firstDay])
 
-    def renderBalance(self, points: list) -> None:
+    def renderBalance(self, points: list, firstDay: date) -> None:
         self.balancePlot.reset()
         self.balanceDays = [toDayOrdinal(datetime.fromtimestamp(timeMs / 1000)) for timeMs, _ in points]
         self.balances = [balance for _, balance in points]
+        hiddenCount = bisect_right(self.balanceDays, firstDay.toordinal())
+
+        if hiddenCount:
+            # The last hidden balance is the one held when the visible period starts
+            self.balanceDays = [firstDay.toordinal()] + self.balanceDays[hiddenCount:]
+            self.balances = self.balances[hiddenCount - 1:]
 
         if points:
             # The balance stays flat between movements, so it is drawn as steps up to the present moment

@@ -11,6 +11,7 @@ from mods import logger
 from mods import websocket
 from mods.charts import BalanceCharts
 from mods.history import RECENT_LIMIT
+from mods.timebar import SHARES_ROLE, TimeBarDelegate
 
 
 class AlarmDialog(QDialog):
@@ -77,6 +78,8 @@ class PositionMonitorWindow(QMainWindow):
     WINDOW_HEIGHT = 950
     RAW_MAX_LINES = 100
     HISTORY_ROW_HEIGHT = 22
+    HISTORY_HEADERS = ["Closed", "Symbol", "Side", "Lev", "PnL", "ROI", "Duration", "Green / Red time"]
+    TIME_BAR_COLUMN = 7
     logSignal = pyqtSignal(str)
     rawSignal = pyqtSignal(str)
     priceSignal = pyqtSignal(str)
@@ -127,12 +130,11 @@ class PositionMonitorWindow(QMainWindow):
         self.applyTheme()
         layout.addWidget(self.table, 6)
         self.renderedClosedPositions = None
-        self.historyTable = self.createHistoryTable(["Closed", "Symbol", "Side", "Lev", "PnL", "ROI", "Duration"])
+        self.historyTable = self.createHistoryTable()
         self.historyTable.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         headerHeight = self.historyTable.horizontalHeader().sizeHint().height()
         self.historyTable.setFixedHeight(headerHeight + RECENT_LIMIT * self.HISTORY_ROW_HEIGHT + 4)
-        self.fullHistoryTable = self.createHistoryTable(["Closed", "Symbol", "Side", "Lev", "PnL", "ROI", "Duration", "Green / Red time"])
-        self.fullHistoryTable.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
+        self.fullHistoryTable = self.createHistoryTable()
         historyTab = QWidget()
         historyTabLayout = QVBoxLayout()
         historyTabLayout.setContentsMargins(12, 12, 12, 12)
@@ -143,8 +145,8 @@ class PositionMonitorWindow(QMainWindow):
         self.balanceCharts = BalanceCharts()
         self.balanceCharts.setFixedHeight(self.historyTable.height())
         historyLayout = QHBoxLayout()
-        historyLayout.addWidget(self.historyTable, 1)
-        historyLayout.addWidget(self.balanceCharts, 1)
+        historyLayout.addWidget(self.historyTable, 6)
+        historyLayout.addWidget(self.balanceCharts, 4)
         layout.addLayout(historyLayout)
         self.logText = QTextEdit()
         self.logText.setReadOnly(True)
@@ -238,16 +240,18 @@ class PositionMonitorWindow(QMainWindow):
         cellFont.setPointSize(10)
         self.table.setFont(cellFont)
 
-    def createHistoryTable(self, headers: list) -> QTableWidget:
+    def createHistoryTable(self) -> QTableWidget:
         historyTable = QTableWidget()
-        historyTable.setColumnCount(len(headers))
-        historyTable.setHorizontalHeaderLabels(headers)
+        historyTable.setColumnCount(len(self.HISTORY_HEADERS))
+        historyTable.setHorizontalHeaderLabels(self.HISTORY_HEADERS)
         historyTable.setStyleSheet("QTableWidget::item { padding: 0px 4px; } QHeaderView::section { padding: 2px; }")
         historyTable.setAlternatingRowColors(True)
         historyTable.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         historyTable.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         historyTable.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         historyTable.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        historyTable.horizontalHeader().setSectionResizeMode(self.TIME_BAR_COLUMN, QHeaderView.ResizeMode.ResizeToContents)
+        historyTable.setItemDelegateForColumn(self.TIME_BAR_COLUMN, TimeBarDelegate(historyTable))
         historyTable.verticalHeader().setVisible(False)
         historyTable.verticalHeader().setMinimumSectionSize(self.HISTORY_ROW_HEIGHT)
         historyTable.verticalHeader().setDefaultSectionSize(self.HISTORY_ROW_HEIGHT)
@@ -296,12 +300,13 @@ class PositionMonitorWindow(QMainWindow):
                 (f"{closedPosition.leverage}X", False),
                 (f"{closedPosition.netProfit:.2f}", True),
                 (f"{closedPosition.calculateRoi():.2f}%", True),
-                (self.formatDuration(closedPosition.closeTime - closedPosition.openTime), False),
-                (self.formatGreenTime(closedPosition), False)
+                (self.formatDuration(closedPosition.closeTime - closedPosition.openTime), False)
             ]
 
-            for col, (value, isColorized) in enumerate(items[:historyTable.columnCount()]):
+            for col, (value, isColorized) in enumerate(items):
                 historyTable.setItem(row, col, self.createItem(value, isColorized))
+
+            historyTable.setItem(row, self.TIME_BAR_COLUMN, self.createTimeBarItem(closedPosition))
 
     def updateBalanceCharts(self) -> None:
         # The date is part of the state so the day that just finished appears at 00:00
@@ -320,17 +325,18 @@ class PositionMonitorWindow(QMainWindow):
         self.dailyPnlLabel.setText(f"Today PnL: {dailyPnl:+.2f} USDT")
         self.dailyPnlLabel.setStyleSheet(f"color: {color}; font-weight: bold;")
 
-    def formatGreenTime(self, closedPosition) -> str:
+    def createTimeBarItem(self, closedPosition) -> QTableWidgetItem:
         times = greentime.find(self.account, closedPosition)
 
         if times is None:
-            return "-"
+            return self.createItem("-", False)
 
-        # Percentages over the whole life of the position: when they do not add up to 100, the app was closed the rest of the time
+        # Shares over the whole life of the position: the part of the bar left unpainted is the time the app was closed
         greenMs, redMs = times["greenMs"], times["redMs"]
         totalMs = max(closedPosition.closeTime - closedPosition.openTime, greenMs + redMs, 1)
-        green, red = (f"{milliseconds // 1000}s" if milliseconds < 60000 else self.formatDuration(milliseconds) for milliseconds in (greenMs, redMs))
-        return f"{green} ({greenMs / totalMs:.0%}) / {red} ({redMs / totalMs:.0%})"
+        item = self.createItem("", False)
+        item.setData(SHARES_ROLE, (greenMs / totalMs, redMs / totalMs))
+        return item
 
     def formatDuration(self, durationMs: int) -> str:
         totalMinutes = max(durationMs, 0) // 60000
