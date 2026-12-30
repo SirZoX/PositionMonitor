@@ -100,7 +100,11 @@ class BalanceCharts(QWidget):
     def render(self, history: BalanceHistory) -> None:
         firstDay = date.today() - timedelta(days=CHART_DAYS)
         self.renderBalance(history.balancePoints(), firstDay)
-        self.renderDaily([(day, change) for day, change in history.dailyChanges() if day >= firstDay])
+        self.renderDaily(history.dailyChanges(), firstDay)
+
+        # Same range in both, whatever data each one has: from half a day before the first bar to the end of today
+        for plot in (self.balancePlot, self.dailyPlot):
+            plot.setXRange(firstDay.toordinal() - 0.5, date.today().toordinal() + 1, padding=0)
 
     def renderBalance(self, points: list, firstDay: date) -> None:
         self.balancePlot.reset()
@@ -117,13 +121,14 @@ class BalanceCharts(QWidget):
             # The balance stays flat between movements, so it is drawn as steps up to the present moment
             self.balancePlot.plot(self.balanceDays + [toDayOrdinal(datetime.now())], self.balances + self.balances[-1:], stepMode="right", pen=pg.mkPen(LINE_COLOR, width=2))
 
-    def renderDaily(self, dailyChanges: list) -> None:
+    def renderDaily(self, dailyChanges: list, firstDay: date) -> None:
         self.dailyPlot.reset()
         self.changeByDay = {day.toordinal(): change for day, change in dailyChanges}
+        visibleChanges = {day: change for day, change in self.changeByDay.items() if day >= firstDay.toordinal()}
 
-        if dailyChanges:
-            colors = [NEGATIVE_COLOR if change < 0 else POSITIVE_COLOR for change in self.changeByDay.values()]
-            self.dailyPlot.addItem(pg.BarGraphItem(x=list(self.changeByDay), height=list(self.changeByDay.values()), width=BAR_WIDTH, brushes=colors, pens=colors))
+        if visibleChanges:
+            colors = [NEGATIVE_COLOR if change < 0 else POSITIVE_COLOR for change in visibleChanges.values()]
+            self.dailyPlot.addItem(pg.BarGraphItem(x=list(visibleChanges), height=list(visibleChanges.values()), width=BAR_WIDTH, brushes=colors, pens=colors))
             self.dailyPlot.addItem(pg.InfiniteLine(pos=0, angle=0, pen=AXIS_COLOR))
 
     def describeBalance(self, position: float) -> str | None:
