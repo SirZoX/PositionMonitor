@@ -19,9 +19,13 @@ from mods.websocket import PrivateWebSocket
 from mods.websocket import PublicWebSocket
 
 
-LISTEN_KEY_RENEW_SECONDS = 1800
+# A ListenKey lasts one hour: renewed often enough to survive a failed attempt
+LISTEN_KEY_RENEW_SECONDS = 1200
 # TP/SL edits made by hand do not reliably reach the private websocket, so open orders are polled while positions exist
 ORDERS_POLL_SECONDS = 5
+# The private websocket can look alive and deliver nothing, so its events only speed things up: these polls never stop
+POSITIONS_POLL_SECONDS = 15
+MOVEMENTS_POLL_SECONDS = 60
 # BingX takes a moment to record the movements of a close after notifying it
 BALANCE_DEBOUNCE_SECONDS = 5
 
@@ -113,21 +117,31 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
         with accountLock:
             account.setOrders(freshOrders)
 
+    def refreshMovements() -> None:
+        # Every close leaves a movement, even if the position opened and closed without ever being seen
+        balance.sync(account)
+        history.sync(account)
+        history.notifyPending(account)
+
+    def pollOrders() -> None:
+        if account.positions:
+            ordersRefresher.request()
+
     positionsRefresher = sync.CoalescedRefresher("positions", refreshPositions)
     ordersRefresher = sync.CoalescedRefresher("orders", refreshOrders)
-    balanceRefresher = sync.CoalescedRefresher("balance history", lambda: balance.sync(account), debounceSeconds=BALANCE_DEBOUNCE_SECONDS)
+    movementsRefresher = sync.CoalescedRefresher("movements", refreshMovements, debounceSeconds=BALANCE_DEBOUNCE_SECONDS)
     initialLoadStarted = threading.Event()
 
     def onAccountUpdate() -> None:
         positionsRefresher.request()
-        balanceRefresher.request()
+        movementsRefresher.request()
 
     def onPrivateConnected() -> None:
         # The initial load covers the first connection; any later one may have missed events
         if initialLoadStarted.is_set():
             positionsRefresher.request()
             ordersRefresher.request()
-            balanceRefresher.request()
+            movementsRefresher.request()
 
     privateWebsocket = PrivateWebSocket(config, listenKey, onAccountUpdate=onAccountUpdate, onOrderUpdate=ordersRefresher.request, onConnected=onPrivateConnected)
     privateWebsocket.start()
@@ -164,7 +178,7 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
 
     positionsRefresher.start()
     ordersRefresher.start()
-    balanceRefresher.start()
+    movementsRefresher.start()
     publicWebsocket.start()
 
     try:
@@ -176,22 +190,16 @@ def runBackend(account: Account, window: PositionMonitorWindow) -> None:
     publicWebsocket.updateSubscriptions(account.getSymbols())
     logger.info("Startup completed.")
 
-    fallbackPoller = sync.FallbackPoller(privateWebsocket.isHealthy, [positionsRefresher, ordersRefresher])
-    lastListenKeyRenew = time.time()
-    lastOrdersPoll = time.time()
+    pollers = [
+        sync.Poller(pollOrders, ORDERS_POLL_SECONDS),
+        sync.Poller(positionsRefresher.request, POSITIONS_POLL_SECONDS),
+        sync.Poller(movementsRefresher.request, MOVEMENTS_POLL_SECONDS),
+        sync.Poller(privateWebsocket.renewListenKey, LISTEN_KEY_RENEW_SECONDS)
+    ]
     while True:
         now = time.time()
-        if now - lastOrdersPoll >= ORDERS_POLL_SECONDS:
-            if account.positions:
-                ordersRefresher.request()
-            lastOrdersPoll = now
-        if now - lastListenKeyRenew >= LISTEN_KEY_RENEW_SECONDS:
-            try:
-                api.keepAliveListenKey(listenKey)
-            except Exception as exception:
-                logger.error(f"Unable to renew ListenKey: {exception}")
-            lastListenKeyRenew = now
-        fallbackPoller.tick(now)
+        for poller in pollers:
+            poller.tick(now)
         greentime.sample(account)
         time.sleep(1)
 

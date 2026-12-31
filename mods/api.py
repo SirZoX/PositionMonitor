@@ -216,6 +216,10 @@ def getPositionHistory(symbol: str, startTime: int, endTime: int) -> list:
     closedPositions = []
 
     for item in items:
+        if item.get("closeAllPositions") is False:
+            # Closed only in part: it will come back once it is closed for good
+            continue
+
         closedPosition = ClosedPosition()
         closedPosition.positionId = str(item.get("positionId", ""))
         closedPosition.symbol = item.get("symbol", "")

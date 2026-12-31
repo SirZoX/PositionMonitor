@@ -7,7 +7,6 @@ from mods import logger
 
 DEBOUNCE_SECONDS = 0.3
 ERROR_RETRY_SECONDS = 10
-FALLBACK_POLL_SECONDS = 15
 
 
 class CoalescedRefresher:
@@ -54,32 +53,15 @@ class CoalescedRefresher:
                 time.sleep(self.errorRetrySeconds)
 
 
-class FallbackPoller:
-    """Polls the refreshers over REST, spaced out, only while the private websocket is unhealthy."""
+class Poller:
+    """Runs action every intervalSeconds, the first time one interval after being created."""
 
-    def __init__(self, isHealthy, refreshers: list, intervalSeconds: float = FALLBACK_POLL_SECONDS):
-        self.isHealthy = isHealthy
-        self.refreshers = refreshers
+    def __init__(self, action, intervalSeconds: float):
+        self.action = action
         self.intervalSeconds = intervalSeconds
-        self.active = False
-        self.lastPoll = 0.0
+        self.lastRun = time.time()
 
     def tick(self, now: float) -> None:
-        if self.isHealthy(now):
-            if self.active:
-                self.active = False
-                logger.info("Private websocket healthy again: REST fallback stopped.")
-            return
-
-        if not self.active:
-            # Give a quick reconnect the chance to resync on its own before polling
-            self.active = True
-            self.lastPoll = now
-            logger.error(f"Private websocket unhealthy: REST fallback every {self.intervalSeconds:.0f}s.")
-            return
-
-        if now - self.lastPoll >= self.intervalSeconds:
-            self.lastPoll = now
-
-            for refresher in self.refreshers:
-                refresher.request()
+        if now - self.lastRun >= self.intervalSeconds:
+            self.lastRun = now
+            self.action()

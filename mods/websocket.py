@@ -5,11 +5,13 @@ import time
 from datetime import datetime
 
 from websocket import WebSocketApp
+from mods import api
 from mods import logger
 
 
 PRIVATE_WATCHDOG_SECONDS = 10
 PRIVATE_STALE_SECONDS = 30
+RECONNECT_SECONDS = 5
 
 _rawCallback = None
 
@@ -111,7 +113,7 @@ class PublicWebSocket:
             self.ws.run_forever(ping_interval=None)
 
             if self.running:
-                time.sleep(5)
+                time.sleep(RECONNECT_SECONDS)
 
     def onOpen(self, ws) -> None:
         self.connected = True
@@ -152,7 +154,8 @@ class PublicWebSocket:
 
 class PrivateWebSocket:
     def __init__(self, config: dict, listenKey: str, onAccountUpdate, onOrderUpdate, onConnected=None):
-        self.wsUrl = f'{config["wsPrivateUrl"]}?listenKey={listenKey}'
+        self.wsUrl = config["wsPrivateUrl"]
+        self.listenKey = listenKey
         self.onAccountUpdate = onAccountUpdate
         self.onOrderUpdate = onOrderUpdate
         self.onConnected = onConnected
@@ -178,11 +181,8 @@ class PrivateWebSocket:
                 self.ws.close()
 
 
-    def isHealthy(self, now: float | None = None) -> bool:
-        if now is None:
-            now = time.time()
-
-        return self.connected and now - self.lastMessageAt < PRIVATE_STALE_SECONDS
+    def isHealthy(self) -> bool:
+        return self.connected and time.time() - self.lastMessageAt < PRIVATE_STALE_SECONDS
 
 
     def stop(self) -> None:
@@ -192,11 +192,37 @@ class PrivateWebSocket:
             self.ws.close()
 
 
+    def renewListenKey(self) -> None:
+        listenKey = self.listenKey
+
+        if listenKey is None:
+            # Already reconnecting with a new one
+            return
+
+        try:
+            api.keepAliveListenKey(listenKey)
+        except api.RateLimitError as exception:
+            # The key is still valid until the next attempt
+            logger.error(f"Unable to renew ListenKey: {exception}")
+        except Exception as exception:
+            # BingX accepts an invalid key and keeps pinging, but never sends an event: only a new key brings them back
+            logger.error(f"Unable to renew ListenKey, reconnecting with a new one: {exception}")
+            self.ws.close()
+
+
     def run(self) -> None:
         while self.running:
 
+            if self.listenKey is None:
+                try:
+                    self.listenKey = api.createListenKey()
+                except Exception as exception:
+                    logger.error(f"Unable to create ListenKey: {exception}")
+                    time.sleep(max(RECONNECT_SECONDS, api.remainingBlock()))
+                    continue
+
             self.ws = WebSocketApp(
-                self.wsUrl,
+                f"{self.wsUrl}?listenKey={self.listenKey}",
                 on_open=self.onOpen,
                 on_message=self.onMessage,
                 on_error=self.onError,
@@ -204,9 +230,11 @@ class PrivateWebSocket:
             )
 
             self.ws.run_forever(ping_interval=None)
+            # Whatever ended the connection, the next one asks BingX for a valid key
+            self.listenKey = None
 
             if self.running:
-                time.sleep(5)
+                time.sleep(RECONNECT_SECONDS)
 
     def waitForConnection(self, timeoutSeconds: float = 10) -> None:
         startTime = time.time()
@@ -248,3 +276,7 @@ class PrivateWebSocket:
 
         elif event == "ORDER_TRADE_UPDATE":
             self.onOrderUpdate()
+
+        elif event == "listenKeyExpired":
+            logger.error("ListenKey expired, reconnecting with a new one.")
+            ws.close()

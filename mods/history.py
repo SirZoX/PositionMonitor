@@ -19,13 +19,15 @@ CLOSE_TIME_MARGIN_MS = 5000
 HISTORY_WINDOW_MS = 89 * 24 * 3600 * 1000
 CLOSE_RETRY_SECONDS = 3
 CLOSE_RETRY_ATTEMPTS = 10
-CLOSE_MATCH_WINDOW_MS = 5 * 60 * 1000
+# BingX rounds the opening time of a closed position to seconds
+OPEN_TIME_MARGIN_MS = 2000
 NOTIFIED_FILE = "notified.json"
 NOTIFIED_KEEP = 100
 HISTORY_REQUEST_SPACING_SECONDS = 0.25
 
 _notifiedIds = None
 _notifyLock = threading.Lock()
+_storeLock = threading.Lock()
 _pendingCloses = []
 _pendingLock = threading.Lock()
 _resolverRunning = False
@@ -41,13 +43,15 @@ def load(account) -> None:
 
 
 def _store(account, fetched: list) -> None:
-    byId = {closedPosition.positionId: closedPosition for closedPosition in account.closedPositions + fetched}
-    account.closedPositions = sorted(byId.values(), key=lambda item: item.closeTime, reverse=True)
+    # The resolver of closes and the periodic sync store from different threads
+    with _storeLock:
+        byId = {closedPosition.positionId: closedPosition for closedPosition in account.closedPositions + fetched}
+        account.closedPositions = sorted(byId.values(), key=lambda item: item.closeTime, reverse=True)
 
-    try:
-        storage.saveJson(HISTORY_FILE, [asdict(closedPosition) for closedPosition in account.closedPositions])
-    except OSError as exception:
-        logger.error(f"Unable to save {HISTORY_FILE}: {exception}")
+        try:
+            storage.saveJson(HISTORY_FILE, [asdict(closedPosition) for closedPosition in account.closedPositions])
+        except OSError as exception:
+            logger.error(f"Unable to save {HISTORY_FILE}: {exception}")
 
 
 def _findOutdatedSymbols(account, startTime: int) -> list:
@@ -86,10 +90,9 @@ def sync(account) -> None:
 
 def onPositionClosed(account, position) -> None:
     global _resolverRunning
-    knownIds = {closedPosition.positionId for closedPosition in account.closedPositions}
 
     with _pendingLock:
-        _pendingCloses.append({"position": position, "detectedAt": int(time.time() * 1000), "knownIds": knownIds, "attempts": 0})
+        _pendingCloses.append({"position": position, "attempts": 0})
 
         if _resolverRunning:
             return
@@ -138,9 +141,7 @@ def _matchPending(account, symbol: str, fetched: list | None) -> None:
             closedPosition = next((
                 closed for closed in fetched or []
                 if closed.side == position.side
-                and closed.positionId not in item["knownIds"]
-                and closed.positionId not in {other.positionId for other in matched}
-                and closed.closeTime >= item["detectedAt"] - CLOSE_MATCH_WINDOW_MS
+                and abs(closed.openTime - position.openTime) < OPEN_TIME_MARGIN_MS
             ), None)
 
             if closedPosition is not None:
@@ -186,7 +187,8 @@ def _claimNotified(closedPositions: list) -> list:
 
         claimed = [closedPosition for closedPosition in closedPositions if closedPosition.positionId not in _notifiedIds]
 
-        if claimed:
+        # The first run leaves the file behind even with nothing to claim, so the next close is not taken for an old one
+        if claimed or not os.path.exists(NOTIFIED_FILE):
             _notifiedIds = (_notifiedIds + [closedPosition.positionId for closedPosition in claimed])[-NOTIFIED_KEEP:]
 
             with open(NOTIFIED_FILE, "w", encoding="utf-8") as file:
