@@ -309,7 +309,6 @@ class PositionMonitorWindow(QMainWindow):
         self.renderedClosedPositions = closedPositions
         self.fillHistoryTable(self.historyTable, closedPositions[:RECENT_LIMIT])
         self.fillHistoryTable(self.fullHistoryTable, closedPositions)
-        self.statsTab.render(closedPositions)
 
     def fillHistoryTable(self, historyTable: QTableWidget, closedPositions: list) -> None:
         historyTable.setRowCount(len(closedPositions))
@@ -440,6 +439,7 @@ class PositionMonitorWindow(QMainWindow):
             self.table.setRowHeight(row, 32)
 
         self.updateHistoryTables()
+        self.statsTab.refresh(self.account.closedPositions)
         self.updateDailyPnl()
         self.updateFloatingPnl()
         self.updateBalanceCharts()

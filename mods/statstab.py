@@ -1,10 +1,10 @@
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QDateEdit, QFrame, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 import pyqtgraph as pg
 
-from mods.charts import AXIS_COLOR, BACKGROUND_COLOR, LINE_COLOR, NEGATIVE_COLOR, POSITIVE_COLOR, TEXT_COLOR
+from mods.charts import AXIS_COLOR, BACKGROUND_COLOR, CHART_DAYS, LINE_COLOR, NEGATIVE_COLOR, POSITIVE_COLOR, TEXT_COLOR
 from mods.charts import CursorPlot, addResultBars
 from mods.formats import formatDuration
 from mods.stats import Group, Stats, average
@@ -162,7 +162,22 @@ class ResultPlot(CursorPlot):
 class StatsTab(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.closedPositions = []
+        self.rendered = None
+        self.defaultDay = date.today() - timedelta(days=CHART_DAYS)
+        self.firstDayEdit = QDateEdit(self.defaultDay)
+        self.firstDayEdit.setCalendarPopup(True)
+        self.firstDayEdit.setDisplayFormat("dd/MM/yyyy")
+        # A date being typed only counts once it is finished
+        self.firstDayEdit.setKeyboardTracking(False)
+        self.firstDayEdit.dateChanged.connect(self.renderPeriod)
         self.periodLabel = QLabel()
+        periodLayout = QHBoxLayout()
+        periodLayout.setSpacing(8)
+        periodLayout.addWidget(QLabel("Positions closed since"))
+        periodLayout.addWidget(self.firstDayEdit)
+        periodLayout.addWidget(self.periodLabel)
+        periodLayout.addStretch()
         self.figureLabels = []
         figuresLayout = QGridLayout()
         figuresLayout.setHorizontalSpacing(16)
@@ -196,13 +211,31 @@ class StatsTab(QWidget):
         layout = QVBoxLayout()
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(12)
-        layout.addWidget(self.periodLabel)
+        layout.addLayout(periodLayout)
         layout.addLayout(figuresLayout)
         layout.addLayout(chartsLayout, 1)
         self.setLayout(layout)
 
-    def render(self, closedPositions: list) -> None:
-        stats = Stats(closedPositions)
+    def refresh(self, closedPositions: list) -> None:
+        self.closedPositions = closedPositions
+        isDefault = self.firstDayEdit.date().toPyDate() == self.defaultDay
+        self.defaultDay = date.today() - timedelta(days=CHART_DAYS)
+
+        if isDefault:
+            # Until another date is chosen, the period moves on with each new day
+            self.firstDayEdit.setDate(self.defaultDay)
+
+        self.renderPeriod()
+
+    def renderPeriod(self) -> None:
+        firstDay = self.firstDayEdit.date().toPyDate()
+
+        if self.rendered is not None and self.rendered[0] is self.closedPositions and self.rendered[1] == firstDay:
+            return
+
+        self.rendered = (self.closedPositions, firstDay)
+        firstMs = datetime.combine(firstDay, time.min).timestamp() * 1000
+        stats = Stats([item for item in self.closedPositions if item.closeTime >= firstMs])
         self.renderFigures(stats)
         byTrades = sorted(stats.bySymbol.items(), key=lambda item: (-item[1].trades, item[0]))
         byProfit = sorted(stats.bySymbol.items(), key=lambda item: -item[1].netProfit)
@@ -212,13 +245,10 @@ class StatsTab(QWidget):
         self.hourPlot.render(stats.byHour)
 
     def renderFigures(self, stats: Stats) -> None:
-        if stats.trades:
-            firstClose = datetime.fromtimestamp(stats.trades[0].closeTime / 1000)
-            self.periodLabel.setText(f"Positions closed since {firstClose:%d/%m/%Y}, fees and funding included")
-        else:
-            self.periodLabel.setText("No closed positions yet")
+        self.periodLabel.setText("Fees and funding included" if stats.trades else "No closed positions in this period")
+        figures = buildFigures(stats) or [("", "", None)] * len(self.figureLabels)
 
-        for (titleLabel, valueLabel), (title, text, amount) in zip(self.figureLabels, buildFigures(stats)):
+        for (titleLabel, valueLabel), (title, text, amount) in zip(self.figureLabels, figures):
             color = TEXT_COLOR if amount is None else NEGATIVE_COLOR if amount < 0 else POSITIVE_COLOR
             titleLabel.setText(title)
             valueLabel.setText(text)
