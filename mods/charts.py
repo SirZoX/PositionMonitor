@@ -31,8 +31,8 @@ def toDayOrdinal(moment: datetime) -> float:
 class CursorPlot(pg.PlotWidget):
     """Plot with a vertical line that follows the mouse, showing the value under it."""
 
-    def __init__(self, title: str, describeAt):
-        super().__init__(background=BACKGROUND_COLOR, axisItems={"bottom": DateAxis(orientation="bottom")})
+    def __init__(self, title: str, describeAt, bottomAxis: pg.AxisItem):
+        super().__init__(background=BACKGROUND_COLOR, axisItems={"bottom": bottomAxis})
         # Receives the horizontal position and returns the text to show, or None where there is no data
         self.describeAt = describeAt
         self.setTitle(title, color=AXIS_COLOR, size="9pt")
@@ -82,14 +82,24 @@ class CursorPlot(pg.PlotWidget):
         super().leaveEvent(event)
 
 
+def addResultBars(plot: pg.PlotWidget, amounts: dict) -> None:
+    """A bar per position of the horizontal axis, green or red, over a line at zero."""
+    if not amounts:
+        return
+
+    colors = [NEGATIVE_COLOR if amount < 0 else POSITIVE_COLOR for amount in amounts.values()]
+    plot.addItem(pg.BarGraphItem(x=list(amounts), height=list(amounts.values()), width=BAR_WIDTH, brushes=colors, pens=colors))
+    plot.addItem(pg.InfiniteLine(pos=0, angle=0, pen=AXIS_COLOR))
+
+
 class BalanceCharts(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.balanceDays = []
         self.balances = []
         self.changeByDay = {}
-        self.balancePlot = CursorPlot("Balance (USDT)", self.describeBalance)
-        self.dailyPlot = CursorPlot("Daily balance change at 00:00 (USDT)", self.describeDaily)
+        self.balancePlot = CursorPlot("Balance (USDT)", self.describeBalance, DateAxis(orientation="bottom"))
+        self.dailyPlot = CursorPlot("Daily balance change at 00:00 (USDT)", self.describeDaily, DateAxis(orientation="bottom"))
         layout = QVBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
@@ -124,12 +134,7 @@ class BalanceCharts(QWidget):
     def renderDaily(self, dailyChanges: list, firstDay: date) -> None:
         self.dailyPlot.reset()
         self.changeByDay = {day.toordinal(): change for day, change in dailyChanges}
-        visibleChanges = {day: change for day, change in self.changeByDay.items() if day >= firstDay.toordinal()}
-
-        if visibleChanges:
-            colors = [NEGATIVE_COLOR if change < 0 else POSITIVE_COLOR for change in visibleChanges.values()]
-            self.dailyPlot.addItem(pg.BarGraphItem(x=list(visibleChanges), height=list(visibleChanges.values()), width=BAR_WIDTH, brushes=colors, pens=colors))
-            self.dailyPlot.addItem(pg.InfiniteLine(pos=0, angle=0, pen=AXIS_COLOR))
+        addResultBars(self.dailyPlot, {day: change for day, change in self.changeByDay.items() if day >= firstDay.toordinal()})
 
     def describeBalance(self, position: float) -> str | None:
         # Past the end of the line there is only the current balance

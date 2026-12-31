@@ -10,7 +10,9 @@ from mods import greentime
 from mods import logger
 from mods import websocket
 from mods.charts import BalanceCharts
+from mods.formats import formatDuration
 from mods.history import RECENT_LIMIT
+from mods.statstab import StatsTab
 from mods.timebar import SHARES_ROLE, TimeBarDelegate
 
 
@@ -158,6 +160,8 @@ class PositionMonitorWindow(QMainWindow):
         historyTabLayout.addWidget(self.fullHistoryTable)
         historyTab.setLayout(historyTabLayout)
         tabs.addTab(historyTab, "History")
+        self.statsTab = StatsTab()
+        tabs.addTab(self.statsTab, "Stats")
         self.renderedBalance = None
         self.balanceCharts = BalanceCharts()
         self.balanceCharts.setFixedHeight(self.historyTable.height())
@@ -305,6 +309,7 @@ class PositionMonitorWindow(QMainWindow):
         self.renderedClosedPositions = closedPositions
         self.fillHistoryTable(self.historyTable, closedPositions[:RECENT_LIMIT])
         self.fillHistoryTable(self.fullHistoryTable, closedPositions)
+        self.statsTab.render(closedPositions)
 
     def fillHistoryTable(self, historyTable: QTableWidget, closedPositions: list) -> None:
         historyTable.setRowCount(len(closedPositions))
@@ -317,7 +322,7 @@ class PositionMonitorWindow(QMainWindow):
                 (f"{closedPosition.leverage}X", False),
                 (f"{closedPosition.netProfit:.2f}", True),
                 (f"{closedPosition.calculateRoi():.2f}%", True),
-                (self.formatDuration(closedPosition.closeTime - closedPosition.openTime), False)
+                (formatDuration(closedPosition.closeTime - closedPosition.openTime), False)
             ]
 
             for col, (value, isColorized) in enumerate(items):
@@ -363,19 +368,6 @@ class PositionMonitorWindow(QMainWindow):
         item = self.createItem("", False)
         item.setData(SHARES_ROLE, (greenMs / totalMs, redMs / totalMs))
         return item
-
-    def formatDuration(self, durationMs: int) -> str:
-        totalMinutes = max(durationMs, 0) // 60000
-        days, remainingMinutes = divmod(totalMinutes, 1440)
-        hours, minutes = divmod(remainingMinutes, 60)
-
-        if days:
-            return f"{days}d {hours}h {minutes}m"
-
-        if hours:
-            return f"{hours}h {minutes}m"
-
-        return f"{minutes}m"
 
     def updateTable(self) -> None:
         positions = sorted(
